@@ -1,12 +1,12 @@
-# FilterNet (فیلترنت)
+# FilterNet v2.0 (فیلترنت)
 
-**Fix broken DNS, stalled downloads, and failing VPNs on Windows, macOS, and Linux — in plain English and Persian.**
+**Bilingual ISP Censorship Diagnostics, Adaptive Iran VPS Auto-Deployer & Multi-Protocol Config Suite (`11` Protocols, Any User Count, TLS Fragment, QR)**
 
-**رفع مشکل DNS، قفل شدن دانلودها و قطعی VPN روی ویندوز، مک و لینوکس — به زبان ساده برای همه**
+**نسخه ۲.۰ ابزار فیلترنت: عیب‌یابی دقیق اینترنت، ممیزی خودکار سرور و استقرار تطبیقی کانفیگ ضدفیلتر برای همه سیستم‌عامل‌ها**
 
 Built by **Aiden Azad** — **[V7lthronyx](https://github.com/v7lthronyx1)**
 
-> **[English Guide](#english)** · **[راهنمای کامل فارسی](#persian)** · **[Beginner Guide (EN)](docs/BEGINNERS_GUIDE_EN.md)** · **[راهنمای قدم‌به‌قدم فارسی (FA)](docs/BEGINNERS_GUIDE_FA.md)** · **[Dedicated Persian Page (README_FA.md)](README_FA.md)**
+> **[English Guide](#english)** · **[راهنمای کامل فارسی](#persian)** · **[Beginner Guide (EN)](docs/BEGINNERS_GUIDE_EN.md)** · **[راهنمای ساده فارسی (FA)](docs/BEGINNERS_GUIDE_FA.md)** · **[Cross-Platform Setup](docs/CROSS_PLATFORM_GUIDE.md)** · **[Dedicated Persian Page (README_FA.md)](README_FA.md)**
 
 ---
 
@@ -14,66 +14,67 @@ Built by **Aiden Azad** — **[V7lthronyx](https://github.com/v7lthronyx1)**
 
 ## English Guide
 
-### What Is FilterNet? (Plain English)
+### What Is New in FilterNet v2.0.0?
 
-Ever connected to Wi-Fi or mobile internet where Google opens fine, yet your VPN keeps spinning forever, Linux/Python updates freeze right after starting, or random sites fail for no clear reason?
+1. **Zero-Stress Cross-Platform Interactive Menu (`filternet` / `filternet menu`):**
+   Just run `filternet` on Windows, macOS, Linux, or Android/Termux. Switch live between **English & Persian (`--lang fa|en`)** and mask public IPs (`--redact`) for safe sharing.
+2. **One-Command Installers (No External `pip` Dependencies):**
+   Pure Python `3.9+` standard library implementation of RFC 7748 X25519 keygen, ISO QR matrix rendering, and RFC 9001 QUIC Initial probes — works on every OS without heavy packages.
+3. **One-Command Adaptive Iran VPS Setup (`scripts/vps-setup.sh` / `filternet server deploy`):**
+   Audits your VPS IP & ASN risk against real Dec-2026 Iran filtering telemetry, actively scans 16 clean TLS `1.3` + `h2` SNIs, enables TCP BBR, opens firewall ports, installs engines, and deploys multi-user services.
+4. **All `11` Protocols + Any User Count + Client Anti-DPI Tweaks (`filternet gen`):**
+   - `vless-reality-vision`, `vless-reality-xhttp`, `vless-reality-grpc`, `vless-ws-cdn`, `vless-xhttp-cdn`, `vmess-ws`, `trojan-tls`, `ss2022`, `hysteria2`, `tuic`, `wireguard`
+   - Outputs Share URIs, Base64 subscriptions, **Xray Client JSON (with TLS `fragment` `dialerProxy`, bare-IP DoH `1.1.1.1`, and `geosite:ir` direct routing)**, **Sing-box JSON**, **Clash Meta YAML**, **WireGuard `.conf`**, and scannable **terminal Unicode QR codes**.
+5. **Upgraded Dec-2026 Audit V4-LAN Diagnostics:**
+   Adds **3-Way Root-Cause Attribution** (separating LAN/antenna vs domestic IR vs core ISP filtering), native UDP **DoQ (`853`) & HTTP/3 QUIC (`443`) probes**, `rec_split_5` evasion, and **full-file `Range`-less Fastly stall detection** catching `.130.132` & `.66.132` ~41 KB stalls alongside `.18.132` `5.5 KB`.
 
-Usually nothing is wrong with your laptop, phone, or cable. Your ISP is messing with traffic along the way — giving out fake DNS addresses, cutting connections mid-handshake when it sees a website name, or stalling specific servers after 5 kilobytes.
+![FilterNet v2.0 Interactive Menu in Kali Linux](docs/images/01_filternet_overview.png)
 
-**FilterNet** checks what your connection is doing in ~10 seconds (using only built-in Python 3.9+, with nothing extra to install) and gives you simple, reversible fixes that work on **Windows**, **macOS**, and **Linux**.
+### Real Dec-2026 Filtering Findings (`eth0` behind VPN on `AS197207`)
 
-![FilterNet CLI Overview](docs/images/01_filternet_overview.png)
+![Live FilterNet Probe Showing Dec-2026 Filtering](docs/images/02_how_filtering_breaks_things.png)
 
-### What Is Breaking Your Internet? (4 Things We Found)
-
-![What Breaks Your Internet and How FilterNet Fixes It](docs/images/02_how_filtering_breaks_things.png)
-
-| What You Notice | What Is Actually Happening | Exact Fix |
+| What Breaks | Dec-2026 Empirical Finding | Built-in FilterNet v2.0 Fix |
 | :--- | :--- | :--- |
-| Sites/VPNs hit dead pages or won't connect | Your ISP's DNS ("phonebook") hands out fake dead IPs like `10.10.34.36` — even on port `5353` and normal DoT/DoH domains. | `filternet dns-config` (Bare-IP encrypted DNS) |
-| Downloads or `apt` / `pip` freeze at ~5 KB | Fastly server `151.101.18.132` stalls after `5,552 bytes`, while healthy neighbor Fastly servers work at full speed. | `sudo filternet hosts-pin apply` |
-| WireGuard spins or connects with zero internet | Mobile networks drop oversized packets (`MTU`) and poison the server domain lookup. | `filternet wg-prepare raw.conf -o clean.conf` |
-| Windscribe / Surfshark connects, pages time out | Hidden app tweaks (`Protocol Tweaks`, bad `Custom SNI`), leftover virtual bridges (`172.20.0.0/16`), or blackholed US/cloud routes. | Switch to EU (`Hetzner`/`Vultr`/DE/NL), run `filternet probe` |
+| **Is it my antenna/modem or filtering?** | Tier 1 LAN `0.0%` loss (`0.59 ms`), Tier 2 IR domestic `15/15` OK (`32.61 Mbps`), Vultr-AMS `18.19 Mbps` clean vs VPN `16.7%–23.3%` loss | `filternet probe` 3-Way Attribution (`ISP_CORE_FILTERING_CONFIRMED`) |
+| **Sites & DNS fail everywhere** | Forged PCAP DNS surged `102 -> 176` (`+72.5%`) on `53` & `5353`; `HTTPS RR` stripped (`22 -> 8`); `DoT 0/7`, `DoH-Dom 0/5`, `DoQ 0/2`, `HTTP/3 0/6` (`42 out / 0 in`) | `filternet dns-config --target apple|android|chrome|crossplatform|systemd` (Bare-IP `1.1.1.1` DoH) |
+| **`apt` / `pip` freeze mid-download** | **Expanded to `3 / 4` Fastly POPs**: `.18.132` (`5.5 KB`, `75` retrans) + **`.130.132` & `.66.132` stall at `~41 KB` on full GET**; only `146.75.118.132` clean (`1.71 Mbps`) | `sudo filternet hosts-pin apply` (verifies full GET before pinning) |
+| **DPI cuts connections at 51 ms** | `143` forged `TCP RST`s (`86.7%` `TTL=60`, `51.03 ms` vs `145.73 ms`, `p=3.51e-40`); `ECH GREASE = 0/18`, `rec_split_2/5 = 11/18` | Adaptive profiles with TLS Fragment (`tlshello`, `10-30`, `1-5`) + Reality `Vision` & `XHTTP` |
+| **Some VPS IPs lag or drop completely** | `21/59` (`35.6%`) failed (`Linode 5/6`, `DO 6/7`, `OVH 4/5`); Hop-30 `10.71.111.x` loops to `7,628 ms` & `62.5%–75.0%` loss | `filternet server audit` flags high-risk ASNs & picks `iran-cdn-rescue` |
 
-![One-Command Practical Fixes](docs/images/03_tools_and_fixes_preview.png)
+![Adaptive VPS Audit and Multi-Protocol Deploy Preview](docs/images/03_tools_and_fixes_preview.png)
 
-### 3-Step Quick Start (Windows / macOS / Linux)
+### One-Command Quick Start (All Platforms & VPS)
 
-![3-Step Quick Start for Everyone](docs/images/04_cross_platform_quickstart.png)
+![Multi-User Multi-Protocol Config Generator with Terminal QR](docs/images/04_cross_platform_quickstart.png)
 
-No `pip` dependencies required (`Python 3.9+` standard library only).
-
-```bash
-git clone https://github.com/v7lthronyx1/filternet.git
-cd filternet
-python3 -m filternet doctor
+**Windows 10/11 (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/v7lthronyx1/filternet/main/install.ps1 | iex
+filternet
 ```
 
-Or install the `filternet` command cleanly (`pipx install .` on Debian/Ubuntu/Kali, or `pip install .` on Windows/macOS/venv):
-
+**macOS, Linux & Android (Termux):**
 ```bash
-pipx install .
+curl -fsSL https://raw.githubusercontent.com/v7lthronyx1/filternet/main/install.sh | bash
+filternet
 ```
 
+**One-Command Adaptive Iran VPS Deploy (Ubuntu / Debian / RHEL / Alpine):**
 ```bash
-filternet doctor                                                    # Safe read-only check with plain-English summary
-filternet probe                                                     # Test DNS (53/5353), DPI (split_2b/rec_split_2), Fastly stall & VPS routes
-filternet probe -i eth0 --quick                                     # Bind probes directly to an ISP interface behind an active VPN
-filternet hosts-pin status                                          # Check if Fastly 151.101.18.132 is stalling updates
-sudo filternet hosts-pin apply                                      # Pin healthy download mirrors (Windows Admin / sudo)
-sudo filternet hosts-pin revert                                     # Undo all hosts changes cleanly
-filternet wg-prepare raw.conf -o clean.conf                         # Fix any WireGuard .conf (MTU 1280, Keepalive 25, DoH IP)
-filternet dns-config --target crossplatform -o dnscrypt-proxy.toml  # Generate bare-IP DoH config for Windows/macOS/Linux
+curl -fsSL https://raw.githubusercontent.com/v7lthronyx1/filternet/main/scripts/vps-setup.sh | sudo bash -s -- --count 5 --qr
 ```
 
-Not sure where to start? Read the **[Plain-Language Beginner Guide (EN)](docs/BEGINNERS_GUIDE_EN.md)** or **[Cross-Platform Setup Guide](docs/CROSS_PLATFORM_GUIDE.md)**.
-
-### Extra Linux Scripts
-
-- [`./scripts/diagnose-vpn.sh`](scripts/diagnose-vpn.sh) — Read-only check (`ip rule`, orphan `172.20.0.0/16` bridges, Surfshark `cache.json`, DNS, Fastly, `PMTU`)
-- [`./scripts/ss-wg`](scripts/ss-wg) — Clean conflicting VPN rules and rotate WireGuard endpoints (`fix-system`, `up`, `down`, `clean`, `status`)
-- [`./scripts/fix-fastly-apt.sh`](scripts/fix-fastly-apt.sh) — Pin healthy Debian/PyPI mirrors and force IPv4 in APT (`status`, `apply`, `revert`)
-- [`./scripts/probe-filtering.py`](scripts/probe-filtering.py) — Direct shortcut for `filternet probe`
+**Daily Commands:**
+```bash
+filternet                                                                # Interactive bilingual wizard (--lang fa for Persian)
+filternet probe -i eth0 --redact                                         # Live 3-way check, DNS, DoQ/QUIC, DPI, Fastly full GET & cloud test
+sudo filternet hosts-pin apply                                           # Pin Fastly POPs verified on full download (fixes 5.5 KB & ~41 KB stalls)
+filternet wg-prepare raw.conf -o clean.conf                              # Optimize WireGuard .conf (MTU 1280, Keepalive 25, DoH Endpoint)
+filternet dns-config --target apple -o bare-ip-doh.mobileconfig          # Generate iOS/macOS bare-IP DoH profile (or android / chrome / systemd)
+filternet gen --ip 203.0.113.10 --protocols all --count 5 --qr -o ./out  # Generate 11-protocol bundles for 5 users + Fragment + QR
+sudo filternet server add-user --users ali,sara                          # Add users to an existing FilterNet VPS deployment
+```
 
 ---
 
@@ -81,70 +82,49 @@ Not sure where to start? Read the **[Plain-Language Beginner Guide (EN)](docs/BE
 
 ## راهنمای کامل فارسی
 
-### فیلترنت دقیقاً چه‌کار می‌کند؟ (به زبان ساده)
+### قابلیت‌های جدید نسخه ۲.۰.۰ فیلترنت
 
-خیلی وقت‌ها اینترنت موبایل یا وای‌فای به ظاهر وصل است و گوگل باز می‌شود، ولی VPN مدام می‌چرخد و وصل نمی‌شود، دانلودهای لینوکس و پایتون همان ثانیه اول قفل می‌کنند، یا کلی از سایت‌ها بی‌دلیل خطا می‌دهند.
+۱. **منوی تعاملی ساده و دوزبانه (`filternet` / `filternet menu --lang fa`):**
+   بدون حفظ کردن دستورها، روی **ویندوز، مک، لینوکس و اندروید (Termux)** کافی است `filternet` را اجرا کنید. قابلیت مخفی‌سازی IP (`--redact`) برای اشتراک‌گذاری امن خروجی هم اضافه شده است.
+۲. **نصب تک‌دستوری روی تمام سیستم‌عامل‌ها (بدون پیش‌نیاز خارجی):**
+   کل تولید کلید `X25519`، رندر QR کد در ترمینال و پکت تست `QUIC/DoQ` با پایتون خالص استاندارد نوشته شده است.
+۳. **ممیزی و راه‌اندازی تک‌دستوری سرور VPS تطبیقی با فیلترینگ ایران (`scripts/vps-setup.sh`):**
+   آی‌پی و دیتاسنتر سرور را بر اساس ریسک مسدودی در ایران بررسی می‌کند، بهترین SNI تمیز TLS `1.3` (`h2`) را پیدا می‌کند، `BBR` و فایروال را تنظیم و سرویس‌ها را با چند کلیک مستقر می‌کند.
+۴. **تولید کانفیگ برای `۱۱` پروتکل به هر تعداد کاربر دلخواه (`filternet gen`):**
+   - `vless-reality-vision` · `vless-reality-xhttp` · `vless-reality-grpc` · `vless-ws-cdn` · `vless-xhttp-cdn` · `vmess-ws` · `trojan-tls` · `ss2022` · `hysteria2` · `tuic` · `wireguard`
+   - خروجی کامل لینک‌ها + اشتراک Base64 + **کانفیگ کلاینت Xray با TLS Fragment و DoH خالص `1.1.1.1` و دور زدن دامنه‌های `.ir`** + **Sing-box** + **Clash Meta** + **WireGuard** + **QR کد قابل اسکن مستقیم با دوربین گوشی**!
+۵. **ارتقای تست‌های جرم‌شناسی مطابق موج فیلترینگ آذر ۱۴۰۵ (Dec 2026 Audit V4-LAN):**
+   تفکیک سه‌مسیره مشکل آنتن/مودم از فیلترینگ هسته، تست مستقیم `DoQ 853` و `QUIC 443`، تست `rec_split_5`، و **تشخیص کامل قفل جدید ~۴۱ کیلوبایت روی سرورهای `151.101.130.132` و `151.101.66.132` Fastly**.
 
-در بیشتر این موارد کامپیوتر یا گوشی شما هیچ مشکلی ندارد؛ اپراتور وسط راه دفترچه آدرس (`DNS`) را دستکاری می‌کند، هنگام شنیدن اسم سایت ارتباط را قطع می‌کند، یا برخی سرورها را بعد از ۵ کیلوبایت قفل می‌کند.
+### نصب و اجرای فوری
 
-**FilterNet** در حدود ۱۰ ثانیه (فقط با خود Python 3.9+ و بدون نیاز به نصب هیچ پکیج اضافه‌ای) مشکل خط شما را پیدا می‌کند و راه‌حل‌های امن و قابل برگشت را روی **Windows**، **macOS** و **Linux** در اختیارتان می‌گذارد.
-
-### ۴ مشکل پنهانی که اینترنت را از کار می‌اندازند
-
-| مشکل شما چیست؟ | پشت صحنه دقیقاً چه اتفاقی می‌افتد؟ | راه‌حل مستقیم |
-| :--- | :--- | :--- |
-| سایت‌ها یا VPN اصلاً سرور را پیدا نمی‌کنند | DNS اپراتور آدرس جعلی و بن‌بست (`10.10.34.36`) تحویل می‌دهد — حتی روی پورت `5353` و دامنه‌های `DoT`/`DoH`. | `filternet dns-config` (تنظیم DoH فقط با IP) |
-| دانلود و آپدیت `apt` / `pip` سر ۵ کیلوبایت قفل می‌کند | سرور Fastly با آی‌پی `151.101.18.132` بعد از `5,552 بایت` متوقف می‌شود، ولی نودهای کناری سالم‌اند. | `sudo filternet hosts-pin apply` |
-| WireGuard وصل نمی‌شود یا با اتصال اینترنت ندارد | سایز بسته روی موبایل بزرگ است (`MTU`) و آدرس سرور از DNS مسموم گرفته می‌شود. | `filternet wg-prepare raw.conf -o clean.conf` |
-| Windscribe / Surfshark وصل است ولی صفحه باز نمی‌شود | تیک‌های اضافی داخل برنامه (`Protocol Tweaks` یا `Custom SNI` اشتباه)، بریج‌های قدیمی لینوکس یا مسدود بودن سرورهای آمریکا. | تست سرورهای اروپا (`Hetzner`/`Vultr`/آلمان/هلند) و اجرای `filternet probe` |
-
-### شروع سریع در ۳ قدم (Windows / macOS / Linux)
-
-بدون نیاز به نصب پکیج خارجی (فقط `Python 3.9+`):
-
-```bash
-git clone https://github.com/v7lthronyx1/filternet.git
-cd filternet
-python3 -m filternet doctor
+**ویندوز (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/v7lthronyx1/filternet/main/install.ps1 | iex
+filternet menu --lang fa
 ```
 
-یا نصب دستور سراسری `filternet` (در ویندوز/مک با `pip install .` و در دبیان/اوبونتو/کالی با `pipx install .` یا داخل venv):
-
+**مک، لینوکس و اندروید (Termux):**
 ```bash
-pipx install .
+curl -fsSL https://raw.githubusercontent.com/v7lthronyx1/filternet/main/install.sh | bash
+filternet menu --lang fa
 ```
 
-### دستورات کاربردی روزمره
-
+**راه‌اندازی یک‌دستوری سرور VPS (برای مثال برای ۵ کاربر همراه با QR کد):**
 ```bash
-filternet doctor                                                # بررسی سریع و امن همراه با توضیح ساده مشکل
-filternet probe                                                 # تست DNS (53/5353)، بایپس split_2b/rec_split_2، قفل Fastly و وضعیت کلودها
-filternet probe -i eth0 --quick                                 # اجرای مستقیم تست روی کارت شبکه اپراتور از پشت VPN فعال
-filternet hosts-pin status                                      # بررسی قفل بودن نود 151.101.18.132 برای دانلودها
-sudo filternet hosts-pin apply                                  # پین کردن نود سالم Fastly (در ویندوز با Admin / مک و لینوکس با sudo)
-sudo filternet hosts-pin revert                                 # بازگرداندن فایل hosts به حالت اول
-filternet wg-prepare raw.conf -o clean.conf                     # بهینه‌سازی هر فایل WireGuard (تنظیم MTU 1280 و Keepalive 25)
-filternet dns-config --target crossplatform -o dnscrypt-proxy.toml  # ساخت کانفیگ آماده dnscrypt-proxy با DoH مبتنی بر IP
+curl -fsSL https://raw.githubusercontent.com/v7lthronyx1/filternet/main/scripts/vps-setup.sh | sudo bash -s -- --count 5 --qr
 ```
-
-### نحوه استفاده خیلی ساده روی هر سیستم‌عامل
-- **روی ویندوز (Windows):** `PowerShell` را با **Run as Administrator** باز کنید، `pip install .` و بعد `filternet doctor` بزنید. اگر دانلودها قفل بود `filternet hosts-pin apply` بزنید. برای DNS، فایل خروجی `filternet dns-config -o dnscrypt-proxy.toml` را کنار `dnscrypt-proxy.exe` بگذارید، سرویسش را اجرا کنید و DNS کارت شبکه را روی `127.0.0.1` بگذارید.
-- **روی مک (macOS):** در `Terminal` دستورهای `pip3 install .` و `filternet doctor` و `sudo filternet hosts-pin apply` را بزنید. برای DNS از `brew install dnscrypt-proxy` و دستور `networksetup -setdnsservers Wi-Fi 127.0.0.1` استفاده کنید.
-- **روی لینوکس (Linux):** علاوه بر دستورهای بالا، اسکریپت‌های [`./scripts/diagnose-vpn.sh`](scripts/diagnose-vpn.sh)، [`./scripts/fix-fastly-apt.sh`](scripts/fix-fastly-apt.sh) و [`./scripts/ss-wg`](scripts/ss-wg) تداخل‌های `NetworkManager`، بریج‌های `172.20.0.0/16`، قفل `apt` و چرخش سرورهای WireGuard را هم خودکار انجام می‌دهند.
-
-اگر با ترمینال یا اصطلاحات شبکه آشنا نیستید، حتماً **[راهنمای قدم‌به‌قدم برای کاربران عادی (فارسی)](docs/BEGINNERS_GUIDE_FA.md)** را بخوانید.
 
 ---
 
-## Docs, Forensics & Repository Map
+## Docs & Companion Forensics
 
 - [Beginner Guide — No Tech Skills Needed (EN)](docs/BEGINNERS_GUIDE_EN.md) · [راهنمای ساده فارسی (FA)](docs/BEGINNERS_GUIDE_FA.md)
-- [Cross-Platform Setup Guide](docs/CROSS_PLATFORM_GUIDE.md)
-- [MCI (`AS197207`) 4-Session Forensic Findings](docs/MCI_FORENSIC_FINDINGS.md)
-- [Root Causes & Applied Fixes](docs/TIMELINE_AND_FIXES.md)
-- [Manual Diagnostics Guide](docs/DIAGNOSTICS_GUIDE.md)
-- Full `dumpcap`/`tshark` PCAP captures & legal complaint PDFs (`195.cra.ir`): **[shitnet](https://github.com/v7lthronyx1/shitnet)**
+- [Cross-Platform Setup Guide (Windows, macOS, Linux, Android/Termux)](docs/CROSS_PLATFORM_GUIDE.md)
+- [MCI (`AS197207`) Multi-Session Forensic Findings (V1–V4 Dec 2026)](docs/MCI_FORENSIC_FINDINGS.md)
+- [Root Causes & Applied Fixes](docs/TIMELINE_AND_FIXES.md) · [Manual Diagnostics Guide](docs/DIAGNOSTICS_GUIDE.md)
+- Full `dumpcap`/`tshark` PCAP captures & legal complaint bundles (`195.cra.ir`): **[shitnet](https://github.com/v7lthronyx1/shitnet)**
 
-No private keys, subscriber IPs, or raw packet captures live in this repo ([SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md)).
+No private keys, subscriber IPs, or raw packet captures live in this repository ([SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 MIT License — Copyright (c) 2026 **Aiden Azad (V7lthronyx)**

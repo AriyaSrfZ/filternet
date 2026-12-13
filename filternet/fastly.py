@@ -27,23 +27,65 @@ def probe_fastly_debian_range(ip, rng="0-20479", source_ip=None, timeout=6.0, bi
     }
 
 
+def probe_fastly_debian_full(ip, path="/debian/dists/stable/Release", source_ip=None, timeout=8.0, bind_iface=None):
+    r = http_fetch_pinned(
+        ip,
+        "deb.debian.org",
+        path,
+        port=80,
+        https=False,
+        timeout=timeout,
+        source_ip=source_ip,
+        bind_iface=bind_iface,
+    )
+    b = r["bytes"]
+    complete = bool(r["ok"] and r["http_code"] == 200 and b >= 100000)
+    if complete:
+        stage = "ok"
+    elif b == 0:
+        stage = "zero_bytes"
+    elif b < 12000:
+        stage = "early_5kb"
+    elif b < 120000:
+        stage = "mid_41kb"
+    else:
+        stage = "partial"
+    return {
+        "rc": 0 if complete else 28,
+        "http_code": r["http_code"],
+        "bytes": b,
+        "mbps": r["mbps"],
+        "stalled": not complete,
+        "stall_stage": stage,
+        "err": r["err"] if r["err"] else (None if complete else f"stalled at {b} B ({stage})"),
+    }
+
+
 def run_fastly_checks(source_ip=None, bind_iface=None):
-    tasks = [
+    range_tasks = [
         ("151.101.18.132_4k", "151.101.18.132", "0-4095"),
         ("151.101.18.132_20k", "151.101.18.132", "0-20479"),
         ("146.75.118.132_20k", "146.75.118.132", "0-20479"),
         ("151.101.130.132_20k", "151.101.130.132", "0-20479"),
     ]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-        futs = {k: ex.submit(probe_fastly_debian_range, ip, rng, source_ip, 6.0, bind_iface) for k, ip, rng in tasks}
+    full_tasks = [
+        ("151.101.18.132_full", "151.101.18.132"),
+        ("151.101.130.132_full", "151.101.130.132"),
+        ("151.101.66.132_full", "151.101.66.132"),
+        ("146.75.118.132_full", "146.75.118.132"),
+    ]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        futs = {k: ex.submit(probe_fastly_debian_range, ip, rng, source_ip, 6.0, bind_iface) for k, ip, rng in range_tasks}
+        for k, ip in full_tasks:
+            futs[k] = ex.submit(probe_fastly_debian_full, ip, "/debian/dists/stable/Release", source_ip, 8.0, bind_iface)
         return {k: fut.result() for k, fut in futs.items()}
 
 
 def pick_healthy_mirrors(source_ip=None, bind_iface=None):
     deb_ip = None
     for ip in DEBIAN_POPS:
-        res = probe_fastly_debian_range(ip, rng="0-20479", source_ip=source_ip, bind_iface=bind_iface)
-        if res["http_code"] in (200, 206) and res["bytes"] >= 20000:
+        res = probe_fastly_debian_full(ip, source_ip=source_ip, timeout=8.0, bind_iface=bind_iface)
+        if res["rc"] == 0 and not res["stalled"]:
             deb_ip = ip
             break
     if not deb_ip:

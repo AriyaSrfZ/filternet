@@ -1,14 +1,49 @@
+import base64
+import hashlib
+import hmac
+import io
+import json
 import pathlib
 import socket
 import struct
 import tempfile
 import tokenize
 import unittest
-from filternet import APP_NAME, AUTHOR, BRAND, REPO_URL
-from filternet.cli import build_parser, main, summarize_findings
+from contextlib import redirect_stdout
+from unittest.mock import patch
+from filternet import APP_NAME, AUTHOR, BRAND, REPO_URL, __version__
+from filternet.cli import _redact_report_copy, build_parser, main, summarize_findings
+from filternet.config_gen import (
+    PROTOCOL_ORDER,
+    allocate_ports,
+    build_user_bundle,
+    create_deployment_state,
+    export_bundle_to_dir,
+)
+from filternet.crypto_pure import (
+    derive_reality_public,
+    generate_reality_keypair,
+    generate_ss2022_psk,
+    generate_wireguard_keypair,
+    x25519,
+    x25519_base,
+)
 from filternet.dns_raw import build_dns_query, classify_dns_verdict, encode_dns_name, parse_dns_reply
-from filternet.dpi import build_client_hello, classify_tls_bytes
+from filternet.dpi import _aes128_gcm_seal, _build_quic_initial_packet, _hkdf_expand_label, build_client_hello, classify_tls_bytes
+from filternet.fastly import pick_healthy_mirrors
 from filternet.hosts_mgr import apply_pins, read_managed_pins, revert_pins
+from filternet.net_os import redact_ip
+from filternet.qr import encode_qr_matrix, render_qr_ascii
+from filternet.server_mgr import (
+    add_users,
+    deploy_vps,
+    export_users,
+    list_users,
+    remove_user,
+    server_status,
+    uninstall_server,
+)
+from filternet.vps_audit import classify_vps_provider, inspect_vps, is_clean_sni_name
 from filternet.wg_conf import prepare_wg_config
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -19,23 +54,38 @@ class TestFilterNetOffline(unittest.TestCase):
         self.assertEqual(APP_NAME, "FilterNet")
         self.assertEqual(BRAND, "V7lthronyx")
         self.assertEqual(AUTHOR, "Aiden Azad")
+        self.assertEqual(__version__, "2.0.0")
         self.assertIn("v7lthronyx1/filternet", REPO_URL)
 
     def test_no_comments_in_code_or_configs(self):
+        targets = []
         for folder in ("filternet", "scripts", "configs", "tests"):
             base = REPO_ROOT / folder
-            for p in sorted(base.rglob("*")):
-                if not p.is_file() or "__pycache__" in p.parts:
-                    continue
-                if p.suffix == ".py":
-                    with p.open("rb") as f:
-                        toks = [t for t in tokenize.tokenize(f.readline) if t.type == tokenize.COMMENT and t.start[0] > 1]
-                        self.assertEqual(toks, [], f"Comment found in {p}: {toks}")
-                else:
-                    for idx, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
-                        if idx == 1 and line.startswith("#!"):
-                            continue
-                        self.assertFalse(line.lstrip().startswith("#"), f"Comment found in {p}:{idx}: {line}")
+            if base.exists():
+                targets.extend(sorted(p for p in base.rglob("*") if p.is_file() and "__pycache__" not in p.parts))
+        for root_file in ("install.sh", "install.ps1"):
+            rp = REPO_ROOT / root_file
+            if rp.exists():
+                targets.append(rp)
+        for p in targets:
+            if p.suffix == ".py":
+                with p.open("rb") as f:
+                    toks = [t for t in tokenize.tokenize(f.readline) if t.type == tokenize.COMMENT and t.start[0] > 1]
+                    self.assertEqual(toks, [], f"Comment found in {p}: {toks}")
+            else:
+                for idx, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+                    if idx == 1 and line.startswith("#!"):
+                        continue
+                    self.assertFalse(line.lstrip().startswith("#"), f"Comment found in {p}:{idx}: {line}")
+
+    def test_net_os_redact_ip(self):
+        self.assertEqual(redact_ip("203.0.113.45"), "203.0.x.x")
+        self.assertEqual(redact_ip("192.168.1.50"), "192.168.x.x")
+        self.assertEqual(redact_ip("127.0.0.1"), "127.0.0.1")
+        masked = _redact_report_copy({"source_ip": "203.0.113.45", "gateway": {"target": "192.168.1.1"}, "root_cause": {"gateway": {"target": "192.168.1.1"}}})
+        self.assertEqual(masked["source_ip"], "203.0.x.x")
+        self.assertEqual(masked["gateway"]["target"], "192.168.x.x")
+        self.assertEqual(masked["root_cause"]["gateway"]["target"], "192.168.x.x")
 
     def test_dns_wire_roundtrip_and_verdict(self):
         q = build_dns_query("example.com", rtype_code=1, txid=0x1234)
@@ -73,6 +123,38 @@ class TestFilterNetOffline(unittest.TestCase):
         self.assertEqual(classify_tls_bytes(b"\x16\x03\x03\x00\x05\x02\x00"), "TLS_SERVER_HELLO")
         self.assertEqual(classify_tls_bytes(b"\x15\x03\x03\x00\x02\x02\x32"), "TLS_ALERT_2_50")
         self.assertEqual(classify_tls_bytes(b"HTTP/1.1 403 Forbidden\r\n"), "RAW_HTTP_HTTP/1.1 403 Forbidden")
+
+    def test_quic_initial_packet_and_crypto(self):
+        dcid = bytes.fromhex("8394c8f03e515708")
+        salt = bytes.fromhex("38762cf7f55934b34d179ae6a4c80cadccbb7f0a")
+        init_sec = hmac.new(salt, dcid, hashlib.sha256).digest()
+        csec = _hkdf_expand_label(init_sec, b"client in", 32)
+        self.assertEqual(_hkdf_expand_label(csec, b"quic key", 16).hex(), "1f369613dd76d5467730efcbe3b1a22d")
+        self.assertEqual(_hkdf_expand_label(csec, b"quic iv", 12).hex(), "fa044b2f42a3fd3b46fb255c")
+        self.assertEqual(_hkdf_expand_label(csec, b"quic hp", 16).hex(), "9f50449e04a0e810283a1e9933adedd2")
+
+        k = bytes.fromhex("feffe9928665731c6d6a8f9467308308")
+        iv = bytes.fromhex("cafebabefacedbaddecaf888")
+        pt = bytes.fromhex("d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b391aafd255")
+        ct_tag = _aes128_gcm_seal(k, iv, b"", pt)
+        self.assertEqual(ct_tag[-16:].hex(), "4d5c2af327cd64a62cf35abd2ba6fab4")
+
+        pkt = _build_quic_initial_packet("cloudflare.com", alpn=b"h3")
+        self.assertGreaterEqual(len(pkt), 1200)
+
+    def test_fastly_41kb_stall_detection(self):
+        def fake_full(ip, **_kwargs):
+            if ip == "151.101.130.132":
+                return {"rc": 28, "http_code": 200, "bytes": 41200, "mbps": 0.4, "stalled": True, "stall_stage": "mid_41kb", "err": "stalled"}
+            return {"rc": 0, "http_code": 200, "bytes": 280000, "mbps": 12.0, "stalled": False, "stall_stage": "ok", "err": None}
+
+        with patch("filternet.fastly.probe_fastly_debian_full", side_effect=fake_full), patch(
+            "filternet.fastly.http_fetch_pinned",
+            return_value={"ok": True, "http_code": 200, "bytes": 1000, "mbps": 5.0, "err": None},
+        ):
+            res = pick_healthy_mirrors()
+            self.assertIsNotNone(res)
+            self.assertEqual(res["deb.debian.org"], "146.75.118.132")
 
     def test_wg_conf_prepare(self):
         raw = (
@@ -114,12 +196,132 @@ class TestFilterNetOffline(unittest.TestCase):
             self.assertEqual(read_managed_pins(hosts_path=hosts_file), [])
             self.assertIn("127.0.0.1 localhost", hosts_file.read_text(encoding="utf-8"))
 
-    def test_cli_wg_prepare_and_dns_config(self):
+    def test_x25519_rfc7748_and_keys(self):
+        a_priv = bytes.fromhex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+        a_pub = x25519_base(a_priv)
+        self.assertEqual(a_pub.hex(), "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
+        b_priv = bytes.fromhex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")
+        b_pub = x25519_base(b_priv)
+        self.assertEqual(b_pub.hex(), "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")
+        self.assertEqual(x25519(a_priv, b_pub).hex(), "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742")
+
+        kp = generate_reality_keypair()
+        self.assertEqual(derive_reality_public(kp["private_key"]), kp["public_key"])
+        wg = generate_wireguard_keypair()
+        self.assertEqual(len(wg["public_key"]), 44)
+        self.assertTrue(wg["public_key"].endswith("="))
+        self.assertEqual(len(base64.b64decode(generate_ss2022_psk("2022-blake3-aes-128-gcm"))), 16)
+        self.assertEqual(len(base64.b64decode(generate_ss2022_psk("2022-blake3-aes-256-gcm"))), 32)
+
+    def test_qr_encoder_and_renderer(self):
+        m = encode_qr_matrix("vless://00000000-0000-4000-8000-000000000000@198.51.100.10:443?security=reality&sni=www.microsoft.com&pbk=abc123&sid=01234567#V7-user1")
+        n = len(m)
+        self.assertGreaterEqual(n, 33)
+        self.assertEqual(len(m[0]), n)
+        for r in range(7):
+            for c in range(7):
+                expected = 1 if (r in (0, 6) or c in (0, 6) or (2 <= r <= 4 and 2 <= c <= 4)) else 0
+                self.assertEqual(m[r][c], expected)
+        self.assertEqual(m[n - 8][8], 1)
+        ascii_qr = render_qr_ascii(m, invert=True, ansi=False)
+        self.assertIn("\u2588", ascii_qr)
+
+    def test_vps_audit_classification_and_sni(self):
+        self.assertFalse(is_clean_sni_name("x.com"))
+        self.assertFalse(is_clean_sni_name("sub.wikipedia.org"))
+        self.assertFalse(is_clean_sni_name("example.ir"))
+        self.assertTrue(is_clean_sni_name("speed.cloudflare.com"))
+        do_risk = classify_vps_provider("DigitalOcean, LLC")
+        self.assertEqual(do_risk["risk"], "high")
+        self.assertEqual(do_risk["recommended_profile"], "iran-cdn-rescue")
+        vu_risk = classify_vps_provider("The Constant Company (Vultr)")
+        self.assertEqual(vu_risk["risk"], "low")
+        aud = inspect_vps(public_ip="198.51.100.20", provider="DigitalOcean", scan_snis=False, lookup_asn=False, check_ports=False)
+        self.assertEqual(aud["recommended_profile"], "iran-cdn-rescue")
+        self.assertTrue(aud["warnings"])
+
+    def test_config_gen_all_11_protocols_and_multiuser(self):
+        state = create_deployment_state(
+            server_ip="198.51.100.50",
+            domain="cdn.example.net",
+            sni="www.microsoft.com",
+            protocols="all",
+            profile="iran-strict-2026",
+            users=["ali", "sara", "reza"],
+        )
+        self.assertEqual(state["protocols"], list(PROTOCOL_ORDER))
+        self.assertEqual(len(state["users"]), 3)
+        ports = allocate_ports(PROTOCOL_ORDER)
+        self.assertEqual(len(ports), 11)
+        self.assertEqual(ports["vless-reality-vision"], 443)
+        self.assertEqual(ports["hysteria2"], 443)
+
+        b = build_user_bundle(state, state["users"][0])
+        self.assertEqual(len(b["uris"]), 11)
+        self.assertTrue(b["uris"]["vless-reality-vision"].startswith("vless://"))
+        self.assertTrue(b["uris"]["vmess-ws"].startswith("vmess://"))
+        self.assertTrue(b["uris"]["trojan-tls"].startswith("trojan://"))
+        self.assertTrue(b["uris"]["ss2022"].startswith("ss://"))
+        self.assertTrue(b["uris"]["hysteria2"].startswith("hy2://"))
+        self.assertTrue(b["uris"]["tuic"].startswith("tuic://"))
+        self.assertTrue(b["uris"]["wireguard"].startswith("wireguard://"))
+        self.assertEqual(b["xray_json"]["dns"]["servers"][0], "https://1.1.1.1/dns-query")
+        self.assertEqual(b["xray_json"]["outbounds"][0]["streamSettings"]["sockopt"]["dialerProxy"], "fragment")
+        self.assertIn("geosite:ir", json.dumps(b["xray_json"]))
+        self.assertIsNotNone(b["singbox_json"])
+        self.assertIsNotNone(b["clash_meta_yaml"])
+        self.assertIn("DOMAIN-SUFFIX,ir,DIRECT", b["clash_meta_yaml"])
+        self.assertIn("PersistentKeepalive = 25", b["wireguard_conf"])
+
+        with tempfile.TemporaryDirectory() as td:
+            written = export_bundle_to_dir(state, td)
+            self.assertTrue(any(p.endswith("state.json") for p in written))
+            self.assertTrue((pathlib.Path(td) / "server" / "xray" / "config.json").exists())
+            self.assertTrue((pathlib.Path(td) / "clients" / "sara" / "xray-client.json").exists())
+
+    def test_server_mgr_dry_run_lifecycle(self):
+        with tempfile.TemporaryDirectory() as td:
+            res = deploy_vps(
+                server_ip="203.0.113.42",
+                sni="speed.cloudflare.com",
+                protocols="vless-reality-vision,hysteria2,wireguard",
+                count=2,
+                prefix="member",
+                state_dir=td,
+                dry_run=True,
+            )
+            self.assertTrue(res["dry_run"])
+            self.assertEqual(len(res["state"]["users"]), 2)
+            self.assertTrue((pathlib.Path(td) / "systemd" / "filternet-xray.service").exists())
+
+            added = add_users(usernames=["nima", "hana"], state_dir=td, dry_run=True)
+            self.assertEqual(added["added"], ["nima", "hana"])
+
+            listed = list_users(state_dir=td)
+            self.assertEqual(listed["users"], ["member1", "member2", "nima", "hana"])
+
+            rem = remove_user("member2", state_dir=td, dry_run=True)
+            self.assertTrue(rem["removed"])
+            self.assertEqual(list_users(state_dir=td)["users"], ["member1", "nima", "hana"])
+
+            exported = export_users(username="nima", state_dir=td)
+            self.assertEqual(len(exported), 1)
+            self.assertIn("vless-reality-vision", exported[0]["uris"])
+
+            st = server_status(state_dir=td)
+            self.assertTrue(st["deployed"])
+            self.assertEqual(st["user_count"], 3)
+
+            un = uninstall_server(state_dir=td, dry_run=True)
+            self.assertTrue(un["uninstalled"])
+
+    def test_cli_gen_server_and_dns_targets(self):
         parser = build_parser()
-        args = parser.parse_args(["probe", "--quick", "--json"])
+        args = parser.parse_args(["probe", "--quick", "--json", "--redact"])
         self.assertEqual(args.cmd, "probe")
         self.assertTrue(args.quick)
         self.assertTrue(args.json)
+        self.assertTrue(args.redact)
 
         with tempfile.TemporaryDirectory() as td:
             out_toml = pathlib.Path(td) / "dnscrypt.toml"
@@ -129,6 +331,25 @@ class TestFilterNetOffline(unittest.TestCase):
             self.assertIn("127.0.0.1:53", txt)
             self.assertIn("sdns://", txt)
 
+            out_mob = pathlib.Path(td) / "doh.mobileconfig"
+            self.assertEqual(main(["dns-config", "--target", "apple", "-o", str(out_mob)]), 0)
+            self.assertIn("https://1.1.1.1/dns-query", out_mob.read_text(encoding="utf-8"))
+
+            gen_dir = pathlib.Path(td) / "genout"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc_g = main(["gen", "--ip", "198.51.100.77", "--protocols", "vless-reality-vision,wireguard", "--count", "2", "-o", str(gen_dir), "--redact"])
+            self.assertEqual(rc_g, 0)
+            self.assertIn("198.51.x.x", buf.getvalue())
+            self.assertNotIn("198.51.100.77", buf.getvalue())
+            self.assertTrue((gen_dir / "all-uris.txt").exists())
+
+            buf_a = io.StringIO()
+            with redirect_stdout(buf_a):
+                rc_a = main(["server", "audit", "--ip", "198.51.100.77", "--provider", "Vultr", "--no-sni-scan", "--json"])
+            self.assertEqual(rc_a, 0)
+            self.assertEqual(json.loads(buf_a.getvalue())["provider_risk"]["risk"], "low")
+
     def test_plain_language_summary_findings(self):
         doc_bad = {
             "udp53_8844_probe": {"ok": True, "ips": ["10.10.34.36"]},
@@ -137,6 +358,8 @@ class TestFilterNetOffline(unittest.TestCase):
             "fastly": {
                 "151.101.18.132_20k": {"bytes": 5552},
                 "146.75.118.132_20k": {"bytes": 20480},
+                "151.101.130.132_full": {"bytes": 41200, "stalled": True},
+                "146.75.118.132_full": {"rc": 0, "bytes": 280000, "stalled": False},
             },
             "pmtu_1500_ok": True,
         }
@@ -146,8 +369,15 @@ class TestFilterNetOffline(unittest.TestCase):
         self.assertIn("hosts-pin apply", joined)
 
         probe_rec = {
+            "root_cause": {"verdict": "ISP_CORE_FILTERING_CONFIRMED"},
             "dns": {},
-            "protocols": {"doh_ip_1111": {"ok": True}, "doh_domain_cf": {"ok": False}},
+            "protocols": {
+                "portquiz_443": {"ok": True},
+                "doh_ip_1111": {"ok": True},
+                "doh_domain_cf": {"ok": False},
+                "quic_cf_443": {"ok": False},
+                "doq_adguard_853": {"ok": False},
+            },
             "dpi": {
                 "x_normal": {"ok": False},
                 "x_split_2b": {"ok": False},
@@ -163,6 +393,8 @@ class TestFilterNetOffline(unittest.TestCase):
         probe_tips = " ".join(summarize_findings(probe_rep=probe_rec))
         self.assertIn("rec_split_2", probe_tips)
         self.assertIn("keyword filtering", probe_tips)
+        self.assertIn("QUIC/DoQ", probe_tips)
+        self.assertIn("ISP core filtering", probe_tips)
 
 
 if __name__ == "__main__":

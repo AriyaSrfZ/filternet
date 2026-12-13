@@ -6,18 +6,18 @@ For automated 6-stage `dumpcap`/`tshark` capture and regulatory filing bundles (
 
 ---
 
-## 1. Four-Session Progression (`V1 -> V2 -> V3 -> V4`)
+## 1. Multi-Session Progression (`V1 -> V2 -> V3 -> V4 (Nov 2026) -> V4-LAN (Dec 2026)`)
 
-| Metric | Audit V1 (`wlan0`) | Audit V2 (`wlan0`) | Audit V3 (`eth0`) | Audit V4 (`eth0`, 2026-11-24) |
+| Metric | Audit V1 (`wlan0`) | Audit V3 (`eth0`) | Audit V4 (`eth0`, 2026-11-24) | Audit V4-LAN (`eth0`, 2026-12-12) |
 | :--- | :--- | :--- | :--- | :--- |
-| **Audited Prefix / Exit** | `5.213.x.x` (`AS197207`) | `95.64.x.x` (`AS197207`) | `178.131.x.x` (`178.131.192.0/20`) | `5.216.x.x` (`5.216.48.0/20`) |
-| **Forged DPI `TCP RST` Events** | `76` (`64` at `TTL=60`; median `59.76 ms`) | `126` (`51` at `TTL=60`; median `44.86 ms`, `p=6.65e-34`) | `134` (`120` at `TTL=60 = 89.6%`; median `93.86 ms`, `p=2.73e-34`) | **`146`** (`129` at `TTL=60 = 88.4%`; median `53.74 ms`, **`p=7.49e-41`**) |
-| **Cloud / CDN Endpoints Disrupted** | `13 / 32` (`40.6%`) | `25 / 57` (`43.9%`) | **`26 / 57` (`45.6%`)** vs `57/57` TCP OK on VPN | **`24 / 61` (`39.3%`)** vs `61/61` TCP OK on VPN |
-| **Dual-Server Synthetic SNI Trap** | — | `10 / 18` reset (Hetzner) | **`12 / 20`** reset on **both** Hetzner & Vultr + `12/20` `403 NSV2` | **`12 / 20`** reset on **both** Hetzner & Vultr + `12/20` HTTP blockpage |
-| **Core MPLS Routing Loops (`10.21.x.x`)** | `150.171.109.71` (Microsoft) | `150.171.109.71` (Hop 30) | Expanded to `141.95.207.211` (OVH, up to `4,219 ms`) + `150.171.109.71` | Expanded to `1.1.1.1` (Cloudflare), Fastly (`146.75.118.132` up to `7,284 ms`), Linode, DO & `150.171.109.71` (`7,209 ms`) |
-| **`PortQuiz:51820` (TCP Control)** | `False` | `False` (`ConnectionRefused`) | `True` (`158.66 ms`) | `True` (`33/33` ports OK on `13.216.200.40`; legacy `35.180.86.68` unreachable) |
-| **`Google-DL-5MB` Throughput** | `13.95 Mbps` | Degrading | **`0.24 Mbps`** (`660,793 B`, `rc=28`) | Recovered to **`6.96 Mbps`** (`5,242,880 B`, `rc=0`) |
-| **Fastly `151.101.18.132` (`deb.debian.org`)** | Stalled above `5,552 B` | Stalled | Still stalled above `5,552 B` (`17` server retransmissions in PCAP) | Still stalled at `5,552 B` (`rc=28`; `6,230 B` in fastly stall probe) |
+| **Audited Prefix / Exit** | `5.213.x.x` (`AS197207`) | `178.131.x.x` (`178.131.192.0/20`) | `5.216.x.x` (`5.216.48.0/20`) | `eth0` LAN direct behind `utun420` (`AS197207`) |
+| **Forged DPI `TCP RST` Events** | `76` (`64` at `TTL=60`; median `59.76 ms`) | `134` (`120` at `TTL=60 = 89.6%`; median `93.86 ms`, `p=2.73e-34`) | **`146`** (`129` at `TTL=60 = 88.4%`; median `53.74 ms`, `p=7.49e-41`) | **`143`** (`124` at `TTL=60 = 86.7%`; `135/143` early; median **`51.03 ms`** vs `145.73 ms`, **`p=3.51e-40`**) |
+| **Forged DNS Replies (PCAP)** | — | `102` (`TTL=60/191/192`) | `118` (`median 47.39 ms`) | **`176` (`+72.5%` surge vs V3; `53` & `5353`; `HTTPS RR` stripped `22 -> 8`)** |
+| **Cloud / CDN Endpoints Disrupted** | `13 / 32` (`40.6%`) | **`26 / 57` (`45.6%`)** vs `57/57` OK on VPN | **`24 / 61` (`39.3%`)** vs `61/61` OK on VPN | **`21 / 59` (`35.6%`)**: `Linode 5/6`, `DO 6/7`, `OVH 4/5` vs `59/59 TCP OK` on VPN |
+| **Dual-Server Synthetic SNI Trap** | — | **`12 / 20`** reset on **both** Hetzner & Vultr + `403 NSV2` | **`12 / 20`** reset on **both** Hetzner & Vultr + `12/20` blockpage | **`12 / 20`** reset on Hetzner & Vultr + `12/20` HTTP `403` blockpage |
+| **Core MPLS Routing Loops** | `150.171.109.71` | Added `141.95.207.211` (OVH, `4,219 ms`) | Expanded to `1.1.1.1`, Fastly, Linode, DO (`7,284 ms`) | **`10.71.111.x` Hop-30 loops** up to **`7,628 ms`** with **`62.5%–75.0%`** loss |
+| **QUIC / DoQ / Encrypted DNS** | `DoT` & `DoH-Dom` blocked | `DoT 0/7`, `DoQ 0/2`, `DoH-Dom 0/5`, `QUIC 42 out / 0 in` | `DoT 0/7`, `DoQ 0/2`, `DoH-Dom 0/5`, `QUIC 0/6` | **`DoT 0/7`**, **`DoH-Domain 0/5`**, **`DoQ 0/2`**, **`HTTP/3 0/6` (`42 out / 0 in`)**; `33/33` `PortQuiz` open |
+| **Fastly `deb.debian.org` Stalls** | `151.101.18.132` stalled (`5,552 B`) | `.18.132` stalled (`17` server retransmissions) | `.18.132` stalled at `5,552 B` (`rc=28`) | **Expanded to `3 / 4` POPs failing**: `.18.132` (`5,552 B`, **`75` retransmissions**) + **`.130.132` & `.66.132` newly stall mid-file at `~41 KB` on full GET**; only **`146.75.118.132`** clean (`1.71 Mbps`) |
 
 ---
 
@@ -109,3 +109,27 @@ Audit V4 (`eth0` bound directly via unprivileged `SO_BINDTODEVICE` on prefix `5.
    - `24/61` (`39.3%`) cloud endpoints disrupted (`Linode 1/6 OK`, `DigitalOcean 1/7 OK`, `OVH 1/5 OK`, `Microsoft 4/6 OK`), while `Hetzner (3/3)`, `Vultr (2/2)`, `GitHub (3/3)`, `LinuxRepo (6/6)`, and `Google (2/2)` remained reachable.
    - `Google-DL-5MB` throughput recovered to `6.96 Mbps` (`5,242,880 B`, `rc=0`) in V4, while Fastly `151.101.18.132` (`deb.debian.org`) continued stalling above `5,552 B` (`rc=28`) and sibling POPs `146.75.118.132` (`1.10 Mbps`) and `151.101.130.132` (`1.04 Mbps`) completed normally despite elevated `mtr` hop latencies (`6,039–7,284 ms`).
    - QUIC `UDP/443` showed `42` outbound / `0` inbound replies (`100%` drop), `time.google.com` (`UDP/123`) remained blocked, and PMTU held at `1500 B` with `0.06 ms` local gateway jitter stdev.
+
+---
+
+## Audit V4-LAN Findings: 3-Way Attribution, DNS Surge & Fastly 41 KB Escalation (2026-12-12)
+
+Measured directly across wired Ethernet (`eth0`, `AS197207`) behind an active VPN baseline (`utun420`) on the exact same physical link:
+
+1. **3-Way Fault Attribution (Rules Out Antenna / LAN / Tower Degradation):**
+   - **Tier 1 (LAN / Gateway):** `0.0%` packet loss, `p50 = 0.59 ms`, `stdev = 1.23 ms`.
+   - **Tier 2 (Domestic IR Hosts — `aparat.com`, `snapp.ir`, `arvancloud.ir`, `cafebazaar.ir`, `ir.archive.ubuntu.com`):** **`15 / 15` (`0.0%` failure)** TCP handshakes clean; direct download throughput on `ir.archive.ubuntu.com` measured **`32.61 Mbps`**.
+   - **Tier 3 (Clean Unblackholed Foreign POPs vs VPN Tunnel):** `Vultr-AMS` (`18.19 Mbps`), `Ubuntu-Archive` (`15.74 Mbps`), `Cloudflare 1.1.1.1`, `Hetzner`, and `Fastly2` recorded `0.0%` loss and `15/15` TCP OK on the exact same link where `UDP/443` VPN suffered `16.7%–23.3%` ICMP loss and `0.17–4.05 Mbps` throughput.
+   - **Conclusion:** User slowdowns and drops are not antenna/radio issues; they stem directly from ISP core filtering, selective UDP/QUIC throttling, and per-ASN blackholing.
+
+2. **DNS Surge (+72.5%) & Complete Encrypted-UDP/DoT Blockade:**
+   - Forged PCAP DNS replies jumped from **`102` -> `176` (`+72.5%`)** across both ports `53` and `5353`, while `HTTPS` (`Type 65`) resource records dropped from **`22` -> `8`**.
+   - `PortQuiz` TCP opened **`33 / 33` ports** cleanly (`PMTU = 1500 B`), yet **`DoT (0/7)`**, **`DoH-Domain (0/5)`**, **`DoQ (0/2)`**, and **`HTTP/3 (0/6)`** all failed (**`42` outbound QUIC packets / `0` inbound replies**).
+
+3. **DPI Timings, `ECH GREASE` & Record Fragmentation:**
+   - **`143` forged `TCP RST` packets** recorded (`124/143 = 86.7%` at `TTL=60`; `135/143` arrived faster than the origin server; median forged RTT **`51.03 ms`** vs `145.73 ms` origin RTT, Mann-Whitney **`p = 3.51e-40`**).
+   - Dual-server `probe-test-404.*` cut **`12 / 20`** FQDNs on both Hetzner & Vultr and injected **`12 / 20`** HTTP `403` blockpages; **`ECH GREASE = 0 / 18`** while **`rec_split_2 / rec_split_5` succeeded (`11 / 18`)**.
+
+4. **Fastly Escalation (`3 / 4` POPs Failing) & Cloud Hop-30 Blackholes:**
+   - Previously only `151.101.18.132` stalled (`5,552 B` HTTP, now with **`75` server retransmissions** vs `17` previously). By December 2026, **`151.101.130.132`** and **`151.101.66.132`** pass small Range requests yet **stall mid-download around `~41 KB` on full GET (`rc=28`)**, leaving **only `146.75.118.132`** (`1.71 Mbps`) completing full downloads reliably (`FilterNet v2.0.0` `hosts-pin` now verifies full GET downloads).
+   - Across `59` cloud endpoints (`59/59 TCP OK` on VPN), **`21 / 59` (`35.6%`)** failed on ISP (`Linode 5/6`, `DigitalOcean 6/7`, `OVH 4/5`) with core Hop-30 loops (`10.71.111.x`) spiking to **`7,628 ms`** and **`62.5%–75.0%`** loss.

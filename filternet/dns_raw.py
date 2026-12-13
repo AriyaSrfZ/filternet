@@ -173,5 +173,18 @@ def run_dns_checks(source_ip=None, bind_iface=None):
         ("tcp5353_opendns_x", "208.67.222.222", 5353, "tcp", "x.com", 1),
     ]
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-        futs = {label: ex.submit(query_dns_raw, srv, dom, rcode, port, proto, source_ip, 2.0, bind_iface) for label, srv, port, proto, dom, rcode in checks}
+        futs = {
+            label: ex.submit(
+                query_dns_raw,
+                srv,
+                dom,
+                rcode,
+                port,
+                proto,
+                None if srv.startswith("127.") else source_ip,
+                2.0,
+                None if srv.startswith("127.") else bind_iface,
+            )
+            for label, srv, port, proto, dom, rcode in checks
+        }
         return {label: fut.result() for label, fut in futs.items()}

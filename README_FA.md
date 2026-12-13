@@ -1,101 +1,86 @@
-# FilterNet (فیلترنت)
+# FilterNet v2.0 (فیلترنت)
 
-**رفع مشکل DNS، قفل شدن دانلودها و قطعی VPN روی ویندوز، مک و لینوکس — بدون نیاز به دانش فنی**
+**تشخیص سانسور، ممیزی خودکار سرور VPS و تولید کانفیگ ضدفیلتر (`۱۱` پروتکل، تعداد کاربر دلخواه، فرگمنت و QR کد) روی ویندوز، مک، لینوکس و اندروید — ساخته‌شده توسط Aiden Azad ([V7lthronyx](https://github.com/v7lthronyx1))**
 
-ساخته‌شده توسط **Aiden Azad** — **[V7lthronyx](https://github.com/v7lthronyx1)**
-
-> **[English README (README.md)](README.md)** · **[راهنمای ساده برای کاربران عادی (فارسی)](docs/BEGINNERS_GUIDE_FA.md)** · **[Plain-Language Guide (English)](docs/BEGINNERS_GUIDE_EN.md)**
+> **[English README (README.md)](README.md)** · **[راهنمای ساده قدم‌به‌قدم فارسی](docs/BEGINNERS_GUIDE_FA.md)** · **[راهنمای ویندوز/مک/لینوکس/اندروید](docs/CROSS_PLATFORM_GUIDE.md)** · **[گزارش فنی آذر ۱۴۰۵ (AS197207)](docs/MCI_FORENSIC_FINDINGS.md)**
 
 ---
 
-## فیلترنت دقیقاً چه‌کار می‌کند؟ (به زبان ساده)
+## چه چیزهایی در نسخه ۲.۰ اضافه شده است؟
 
-خیلی وقت‌ها اینترنت موبایل یا وای‌فای به ظاهر وصل است و گوگل باز می‌شود، ولی VPN مدام می‌چرخد و وصل نمی‌شود، دانلودهای لینوکس و پایتون همان ثانیه اول قفل می‌کنند، یا کلی از سایت‌ها بی‌دلیل خطا می‌دهند.
+- **منوی تعاملی دوزبانه (`filternet menu --lang fa`)** بدون نیاز به حفظ کردن دستورات ترمینال، با پشتیبانی مخفی‌سازی خودکار IP (`--redact`).
+- **نصب یک‌دستوری** برای **Windows**، **macOS**، **Linux** و **Android (Termux)** بدون نیاز به هیچ پکیج اضافی (`Python 3.9+` خالص).
+- **اسکریپت نصب یک‌خطی روی VPS لینوکس (`scripts/vps-setup.sh`)** که دیتاسنتر را از نظر بلک‌هول در ایران می‌سنجد، SNI تمیز `TLS 1.3 + h2` انتخاب می‌کند، `BBR` و فایروال را ست می‌کند و هر تعداد کاربر بخواهید تحویل می‌دهد.
+- **پشتیبانی کامل از `۱۱` پروتکل + فرگمنت Xray:**
+  `vless-reality-vision` · `vless-reality-xhttp` · `vless-reality-grpc` · `vless-ws-cdn` · `vless-xhttp-cdn` · `vmess-ws` · `trojan-tls` · `ss2022` · `hysteria2` · `tuic` · `wireguard`
+- **به‌روزرسانی کامل تست‌های فیلترینگ مطابق موج آذر ۱۴۰۵ (Dec 2026):**
+  تفکیک آنتن/مودم از فیلترینگ هسته، تست `DoQ 853` و `HTTP/3 QUIC 443`، تست `rec_split_5` و کشف قفل جدید **`~41 KB`** در سرورهای `151.101.130.132` و `151.101.66.132` Fastly.
 
-در بیشتر این موارد کامپیوتر یا گوشی شما هیچ مشکلی ندارد؛ اپراتور وسط راه دفترچه آدرس (`DNS`) را دستکاری می‌کند، هنگام شنیدن اسم سایت ارتباط را قطع می‌کند، یا برخی سرورها را بعد از ۵ کیلوبایت قفل می‌کند.
-
-**FilterNet** در حدود ۱۰ ثانیه (فقط با خود Python 3.9+ و بدون نیاز به نصب هیچ پکیج اضافه‌ای) مشکل خط شما را پیدا می‌کند و راه‌حل‌های امن و قابل برگشت را روی **Windows**، **macOS** و **Linux** در اختیارتان می‌گذارد.
-
-![پیش‌نمایش محیط ابزار FilterNet](docs/images/01_filternet_overview.png)
+![منوی تعاملی فیلترنت ۲ در محیط واقعی کالی لینوکس](docs/images/01_filternet_overview.png)
 
 ---
 
-## ۴ مشکل پنهانی که اینترنت را از کار می‌اندازند
+## یافته‌های واقعی آذر ۱۴۰۵ (تست از پشت LAN همراه اول `eth0`)
 
-![چرا اینترنت وصل است ولی کار نمی‌کند و FilterNet چطور درستش می‌کند](docs/images/02_how_filtering_breaks_things.png)
+![خروجی واقعی بررسی فیلترینگ در محیط کالی لینوکس](docs/images/02_how_filtering_breaks_things.png)
 
-| مشکل شما چیست؟ | پشت صحنه دقیقاً چه اتفاقی می‌افتد؟ | راه‌حل مستقیم |
+| نشانه مشکل | یافته دقیق در بررسی آذر ۱۴۰۵ (Audit V4-LAN) | راه‌حل آماده در FilterNet v2.0 |
 | :--- | :--- | :--- |
-| سایت‌ها یا VPN اصلاً سرور را پیدا نمی‌کنند | DNS اپراتور آدرس جعلی و بن‌بست (`10.10.34.36`) تحویل می‌دهد — حتی روی پورت `5353` و دامنه‌های `DoT`/`DoH`. | `filternet dns-config` (تنظیم DoH فقط با IP) |
-| دانلود و آپدیت `apt` / `pip` سر ۵ کیلوبایت قفل می‌کند | سرور Fastly با آی‌پی `151.101.18.132` بعد از `5,552 بایت` متوقف می‌شود، ولی نودهای کناری سالم‌اند. | `sudo filternet hosts-pin apply` |
-| WireGuard وصل نمی‌شود یا با اتصال اینترنت ندارد | سایز بسته روی موبایل بزرگ است (`MTU`) و آدرس سرور از DNS مسموم گرفته می‌شود. | `filternet wg-prepare raw.conf -o clean.conf` |
-| Windscribe / Surfshark وصل است ولی صفحه باز نمی‌شود | تیک‌های اضافی داخل برنامه (`Protocol Tweaks` یا `Custom SNI` اشتباه)، بریج‌های قدیمی لینوکس یا مسدود بودن سرورهای آمریکا. | تست سرورهای اروپا (`Hetzner`/`Vultr`/آلمان/هلند) و اجرای `filternet probe` |
+| کندی و قطعی به خاطر آنتن است یا فیلترینگ؟ | مودم/لان `0.0%` افت (`0.59 ms`)، شبکه داخلی `15/15` سالم (`32.61 Mbps`) و مسیر تمیز خارجی (`18.19 Mbps`) هم‌زمان با افت `16.7%–23.3%` روی VPN | بخش `[0]` علت‌یابی سه‌لایه (`filternet probe`) |
+| سایت‌ها و VPN به سرور نمی‌رسند | DNS جعلی در کپچر از `102` به **`176` (`+72.5%`)** جهش کرد و رکورد `HTTPS` از `22` به `8` سقوط کرد؛ `DoT 0/7`، `DoH دامنه 0/5`، `DoQ 0/2` و `HTTP/3 0/6` | `filternet dns-config --target apple\|android\|chrome\|crossplatform\|systemd` |
+| دانلود `apt` و `pip` وسط کار قفل می‌شود | نود `151.101.18.132` روی **`5.5 KB`** (با **`75`** ارسال مجدد) و دو نود **`151.101.130.132`** و **`151.101.66.132`** روی **`~41 KB`** قفل می‌کنند؛ فقط **`146.75.118.132`** سالم است (`1.71 Mbps`) | `sudo filternet hosts-pin apply` (تست کامل فایل کامل قبل از پین کردن) |
+| قطع ارتباط ناگهانی وسط لود سایت | **`143`** بسته جعلی `TCP RST` با `TTL=60` (`86.7%`) در `51.03 ms`؛ `ECH GREASE = 0/18` ولی `rec_split_2/5 = 11/18` | کانفیگ خودکار `Xray Fragment` + `Reality Vision` + `XHTTP` |
+| بعضی سرورهای ابری اصلاً پینگ یا سرعت نمی‌دهند | قطع **`35.6%` (`21/59`)**: `Linode 5/6`، `DigitalOcean 6/7`، `OVH 4/5` با حلقه روتر `10.71.111.x` تا `7,628 ms` و افت `75%` | `filternet server audit` و سوئیچ خودکار به پروفایل `iran-cdn-rescue` |
 
 ---
 
-## پیش‌نمایش دستورات اصلاح فوری
+## ممیزی و راه‌اندازی سرور + تولید کانفیگ چندکاربره با QR
 
-![ابزارهای اصلاح فوری FilterNet](docs/images/03_tools_and_fixes_preview.png)
+![پیشنمایش ممیزی و نصب تطبیقی سرور VPS در کالی لینوکس](docs/images/03_tools_and_fixes_preview.png)
 
----
+![خروجی ساخت کانفیگ چندپروتکلی با QR کد قابل اسکن گوشی](docs/images/04_cross_platform_quickstart.png)
 
-## شروع سریع در ۳ قدم (Windows / macOS / Linux)
+### نصب یک‌دستوری (Windows / macOS / Linux / Android-Termux)
 
-![شروع سریع برای کاربران عادی روی ویندوز، مک و لینوکس](docs/images/04_cross_platform_quickstart.png)
-
-بدون نیاز به نصب پکیج خارجی (فقط `Python 3.9+`):
-
-```bash
-git clone https://github.com/v7lthronyx1/filternet.git
-cd filternet
-python3 -m filternet doctor
+**ویندوز (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/v7lthronyx1/filternet/main/install.ps1 | iex
+filternet menu --lang fa
 ```
 
-یا نصب به‌عنوان دستور سراسری `filternet` (در ویندوز/مک با `pip install .` و در دبیان/اوبونتو/کالی با `pipx install .`):
-
+**مک، لینوکس و اندروید (Termux):**
 ```bash
-pipx install .
+curl -fsSL https://raw.githubusercontent.com/v7lthronyx1/filternet/main/install.sh | bash
+filternet menu --lang fa
 ```
 
-### دستورات کاربردی روزمره
-
+**راه‌اندازی تک‌دستوری روی سرور VPS جدید لینوکس (برای مثال برای ۵ کاربر):**
 ```bash
-filternet doctor                                                # بررسی سریع و امن همراه با توضیح ساده مشکل
-filternet probe                                                 # تست DNS (53/5353)، بایپس split_2b، قفل Fastly و وضعیت کلودها
-filternet hosts-pin status                                      # بررسی قفل بودن نود 151.101.18.132 برای دانلودها
-sudo filternet hosts-pin apply                                  # پین کردن نود سالم Fastly (در ویندوز با Admin / مک و لینوکس با sudo)
-sudo filternet hosts-pin revert                                 # بازگرداندن فایل hosts به حالت اول
-filternet wg-prepare raw.conf -o clean.conf                     # بهینه‌سازی هر فایل WireGuard (تنظیم MTU 1280 و Keepalive 25)
-filternet dns-config --target crossplatform -o dnscrypt-proxy.toml  # ساخت کانفیگ آماده dnscrypt-proxy با DoH مبتنی بر IP
+curl -fsSL https://raw.githubusercontent.com/v7lthronyx1/filternet/main/scripts/vps-setup.sh | sudo bash -s -- --count 5 --qr
 ```
 
-اگر با ترمینال یا مفاهیم شبکه آشنا نیستید، **[راهنمای ساده قدم‌به‌قدم فارسی](docs/BEGINNERS_GUIDE_FA.md)** یا **[راهنمای نصب روی ویندوز، مک و لینوکس](docs/CROSS_PLATFORM_GUIDE.md)** را بخوانید.
+### دستورات پرکاربرد روزانه
+
+```bash
+filternet                                                                # باز کردن منوی تعاملی فارسی/انگلیسی
+filternet probe -i eth0 --redact                                         # تست کامل سه‌لایه، DNS، DoQ/QUIC، DPI، Fastly و کلودها بدون لو رفتن IP
+sudo filternet hosts-pin apply                                           # پین کردن نود سالم Fastly و رفع قفل 5.5 KB و 41 KB در apt و pip
+filternet wg-prepare raw.conf -o clean.conf                              # استانداردسازی فایل WireGuard (تنظیم MTU 1280 و Keepalive 25)
+filternet dns-config --target android                                    # راهنمای DoH خالص 1.1.1.1 برای اندروید (و apple / chrome / systemd)
+filternet gen --ip 203.0.113.10 --protocols all --count 3 --qr -o ./out  # تولید تمام ۱۱ پروتکل با Xray Fragment و QR برای ۳ کاربر
+sudo filternet server add-user --users sara,reza                         # اضافه کردن کاربر جدید به سرور مستقرشده
+sudo filternet server list                                               # مشاهده لیست کاربران، پورت‌ها و وضعیت سرویس‌ها
+```
 
 ---
 
-## اسکریپت‌های ویژه لینوکس
+## مستندات تکمیلی و لایسنس
 
-برای مدیریت کامل `NetworkManager`، `systemd-resolved` و پروفیل‌های وایرگارد روی لینوکس:
-- [`./scripts/diagnose-vpn.sh`](scripts/diagnose-vpn.sh) — بررسی کامل و فقط‌خواندنی شبکه، بریج‌های `172.20.0.0/16`، قوانین `ip rule`/`nft`، کش Surfshark، DNS و `PMTU`
-- [`./scripts/ss-wg`](scripts/ss-wg) — پاک‌سازی تداخل‌های سیستمی و چرخش خودکار سرورهای WireGuard (`fix-system`، `up`، `down`، `clean`، `status`)
-- [`./scripts/fix-fastly-apt.sh`](scripts/fix-fastly-apt.sh) — پین کردن نودهای سالم Debian/PyPI در `/etc/hosts` و فعال‌سازی IPv4 در APT (`status`، `apply`، `revert`)
-- [`./scripts/probe-filtering.py`](scripts/probe-filtering.py) — اجرای مستقیم `filternet probe`
+- [راهنمای ساده قدم‌به‌قدم فارسی](docs/BEGINNERS_GUIDE_FA.md) · [Plain-Language Guide (EN)](docs/BEGINNERS_GUIDE_EN.md)
+- [راهنمای جامع سیستم‌عامل‌ها (Windows, macOS, Linux, Android/Termux)](docs/CROSS_PLATFORM_GUIDE.md)
+- [گزارش فنی و آماری چهارمرحله‌ای همراه اول (`AS197207`) تا آذر ۱۴۰۵](docs/MCI_FORENSIC_FINDINGS.md)
+- اگر برای ثبت شکایت رسمی در سامانه **۱۹۵** یا تحلیل `PCAPNG` و PDF مستندسازی نیاز دارید، از پروژه مکمل **[shitnet](https://github.com/v7lthronyx1/shitnet)** استفاده کنید.
 
----
+هیچ کلید خصوصی، IP مشترک یا فایل کپچر خامی در این مخزن قرار ندارد ([SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md)).
 
-## مستندات فنی و ابزار جرم‌شناسی مکمل
-
-- [راهنمای ساده برای کاربران عادی (فارسی)](docs/BEGINNERS_GUIDE_FA.md) · [Plain-Language Guide (EN)](docs/BEGINNERS_GUIDE_EN.md)
-- [راهنمای نصب روی ویندوز، مک و لینوکس](docs/CROSS_PLATFORM_GUIDE.md)
-- [یافته‌های جرم‌شناسی چهارمرحله‌ای همراه اول (`AS197207`)](docs/MCI_FORENSIC_FINDINGS.md): ثبت `146` بسته جعلی `RST` با `TTL=60` (`88.4%`) و `p=7.49e-41`، آزمون دو-سروری `probe-test-404.*` (`12/20`)، اختلال `39.3%` سرویس‌های ابری (`24/61`)، تخریب `split_2b` روی اهداف سخت‌تر و عبور `100%` با `rec_split_2` و `ECH` واقعی و تداوم قفل بایت `5552` روی Fastly
-- [شرح کامل خطاها و راه‌حل‌های سیستم](docs/TIMELINE_AND_FIXES.md)
-- [راهنمای دستورات تشخیصی دستی](docs/DIAGNOSTICS_GUIDE.md)
-- اگر قصد ثبت شکایت رسمی در سامانه **۱۹۵** یا گرفتن کپچر `PCAPNG` و PDF شکایت دارید، از پروژه مکمل **[shitnet](https://github.com/v7lthronyx1/shitnet)** استفاده کنید.
-
----
-
-## امنیت و لایسنس
-
-هیچ کلید خصوصی، IP مشترک یا فایل کپچر خام در این مخزن ذخیره نمی‌شود (مطالعه [SECURITY.md](SECURITY.md) و [CONTRIBUTING.md](CONTRIBUTING.md)).
-
-منتشرشده تحت لایسنس **MIT** — **Aiden Azad (V7lthronyx)**
+MIT License — Copyright (c) 2026 **Aiden Azad (V7lthronyx)**

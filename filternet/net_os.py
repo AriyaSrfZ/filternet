@@ -8,7 +8,9 @@ import re
 import shutil
 import socket
 import ssl
+import statistics
 import subprocess
+import sys
 import time
 
 
@@ -264,3 +266,156 @@ def http_fetch_pinned(ip, host_hdr, path, port=None, https=True, headers=None, t
                 conn.close()
             except Exception:
                 pass
+
+
+def is_termux():
+    return "com.termux" in os.environ.get("PREFIX", "") or bool(os.environ.get("TERMUX_VERSION"))
+
+
+def enable_windows_ansi():
+    if get_os() == "windows":
+        try:
+            k32 = ctypes.windll.kernel32
+            h = k32.GetStdHandle(-11)
+            mode = ctypes.c_uint()
+            if k32.GetConsoleMode(h, ctypes.byref(mode)):
+                k32.SetConsoleMode(h, mode.value | 0x0004)
+            for s in (sys.stdout, sys.stderr):
+                if hasattr(s, "reconfigure"):
+                    s.reconfigure(encoding="utf-8", errors="replace")
+            return True
+        except Exception:
+            return False
+    return True
+
+
+def supports_color(no_color=False):
+    if no_color or os.environ.get("NO_COLOR"):
+        return False
+    if get_os() == "windows":
+        enable_windows_ansi()
+    try:
+        return bool(sys.stdout.isatty())
+    except Exception:
+        return False
+
+
+def redact_ip(value):
+    if not value:
+        return value
+    s = str(value).strip()
+    try:
+        ip = ipaddress.ip_address(s)
+        if ip.is_loopback:
+            return s
+        if ip.version == 4:
+            parts = s.split(".")
+            return f"{parts[0]}.{parts[1]}.x.x"
+        hextets = ip.exploded.split(":")
+        return f"{hextets[0]}:{hextets[1]}:xxxx::xxxx"
+    except ValueError:
+        return s
+
+
+def detect_default_gateway():
+    os_name = get_os()
+    try:
+        if os_name == "linux" and shutil.which("ip"):
+            p = subprocess.run(["ip", "-4", "route", "show", "default"], capture_output=True, text=True, timeout=4)
+            if p.returncode == 0:
+                m = re.search(r"default\s+via\s+(\d{1,3}(?:\.\d{1,3}){3})", p.stdout)
+                if m:
+                    return m.group(1)
+        elif os_name == "macos" and shutil.which("route"):
+            p = subprocess.run(["route", "-n", "get", "default"], capture_output=True, text=True, timeout=4)
+            if p.returncode == 0:
+                m = re.search(r"gateway:\s*(\d{1,3}(?:\.\d{1,3}){3})", p.stdout)
+                if m:
+                    return m.group(1)
+        elif os_name == "windows" and shutil.which("route"):
+            p = subprocess.run(["route", "print", "0.0.0.0"], capture_output=True, text=True, timeout=5)
+            if p.returncode == 0:
+                for line in p.stdout.splitlines():
+                    parts = line.split()
+                    if len(parts) >= 4 and parts[0] == "0.0.0.0" and parts[1] == "0.0.0.0":
+                        try:
+                            ipaddress.IPv4Address(parts[2])
+                            return parts[2]
+                        except ValueError:
+                            pass
+    except Exception:
+        pass
+    return None
+
+
+def ping_burst_stats(target, count=10, timeout=1.5, source_ip=None, bind_iface=None):
+    ping_bin = shutil.which("ping")
+    empty = {
+        "target": target,
+        "ok": False,
+        "sent": count,
+        "received": 0,
+        "loss_pct": 100.0,
+        "p50_ms": None,
+        "avg_ms": None,
+        "min_ms": None,
+        "max_ms": None,
+        "stdev_ms": None,
+        "err": None,
+    }
+    if not ping_bin:
+        empty["err"] = "ping binary not found"
+        return empty
+    os_name = get_os()
+    wait_sec = max(1, int(round(timeout)))
+    if os_name == "windows":
+        cmd = [ping_bin, "-n", str(count), "-w", str(int(timeout * 1000))]
+        if source_ip:
+            cmd.extend(["-S", source_ip])
+        cmd.append(target)
+    elif os_name == "macos":
+        cmd = [ping_bin, "-n", "-c", str(count), "-i", "0.2", "-W", str(int(timeout * 1000))]
+        if source_ip:
+            cmd.extend(["-S", source_ip])
+        cmd.append(target)
+    else:
+        cmd = [ping_bin, "-n", "-c", str(count), "-i", "0.2", "-W", str(wait_sec)]
+        iface_or_src = bind_iface or source_ip
+        if iface_or_src:
+            cmd.extend(["-I", iface_or_src])
+        cmd.append(target)
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=max(8, int(count * timeout + 6)))
+        out = (p.stdout or "") + "\n" + (p.stderr or "")
+        if p.returncode != 0 and bind_iface and os_name == "linux" and source_ip and ("Operation not permitted" in out or "SO_BINDTODEVICE" in out):
+            cmd_fb = [ping_bin, "-n", "-c", str(count), "-i", "0.2", "-W", str(wait_sec), "-I", source_ip, target]
+            p = subprocess.run(cmd_fb, capture_output=True, text=True, timeout=max(8, int(count * timeout + 6)))
+            out = (p.stdout or "") + "\n" + (p.stderr or "")
+    except Exception as e:
+        empty["err"] = f"{type(e).__name__}: {e}"
+        return empty
+    rtts = [float(x) for x in re.findall(r"time[=<]\s*([\d.]+)\s*ms", out, re.IGNORECASE)]
+    loss_m = re.search(r"(\d+(?:\.\d+)?)%\s*(?:packet\s+)?loss", out, re.IGNORECASE)
+    rx = len(rtts)
+    loss_pct = float(loss_m.group(1)) if loss_m else round(100.0 * max(0, count - rx) / max(1, count), 1)
+    if rx == 0:
+        empty["loss_pct"] = loss_pct
+        empty["err"] = out.strip().splitlines()[-1] if out.strip() else "100% loss"
+        return empty
+    rtts_sorted = sorted(rtts)
+    mid = len(rtts_sorted) // 2
+    p50 = rtts_sorted[mid] if len(rtts_sorted) % 2 == 1 else (rtts_sorted[mid - 1] + rtts_sorted[mid]) / 2.0
+    stdev = statistics.stdev(rtts) if len(rtts) >= 2 else 0.0
+    return {
+        "target": target,
+        "ok": rx > 0,
+        "sent": count,
+        "received": rx,
+        "loss_pct": round(loss_pct, 1),
+        "p50_ms": round(p50, 2),
+        "avg_ms": round(sum(rtts) / len(rtts), 2),
+        "min_ms": round(min(rtts), 2),
+        "max_ms": round(max(rtts), 2),
+        "stdev_ms": round(stdev, 2),
+        "err": None,
+    }
