@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -49,6 +50,46 @@ func TestNoCommentsInGoCode(t *testing.T) {
 	}
 }
 
+func TestNoSanctionedDomainsInGoCode(t *testing.T) {
+	root := filepath.Join("..", "..")
+	forbidden := []string{
+		strings.Join([]string{"", "ir\""}, "."),
+		strings.Join([]string{"", "ir/"}, "."),
+		strings.Join([]string{"", "ir "}, "."),
+		strings.Join([]string{"", "ir)"}, "."),
+		"arvan" + "cloud",
+		"iran" + "server",
+		"peyvan" + "dha",
+		"mci." + "ir",
+		"ir.archive." + "ubuntu",
+	}
+	for _, sub := range []string{"pkg", "cmd"} {
+		dir := filepath.Join(root, sub)
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") {
+				return nil
+			}
+			raw, rErr := os.ReadFile(path)
+			if rErr != nil {
+				return rErr
+			}
+			low := strings.ToLower(string(raw))
+			for _, pat := range forbidden {
+				if strings.Contains(low, pat) {
+					t.Errorf("file %s contains forbidden literal %q", path, pat)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walking %s: %v", sub, err)
+		}
+	}
+}
+
 func TestMetadataAndBranding(t *testing.T) {
 	if AppName != "FilterNet" {
 		t.Fatalf("unexpected AppName: %s", AppName)
@@ -59,7 +100,7 @@ func TestMetadataAndBranding(t *testing.T) {
 	if Author != "Aiden Azad" {
 		t.Fatalf("unexpected Author: %s", Author)
 	}
-	if Version != "2.1.0" {
+	if Version != "2.2.0" {
 		t.Fatalf("unexpected Version: %s", Version)
 	}
 	if RepoURL != "https://github.com/v7lthronyx1/filternet" {
@@ -280,26 +321,26 @@ func TestOfflineSpeedtestVerdictAndHTMLGeneration(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	dl := RunMultiStreamDownload(ctx, pn, "DOMESTIC", speedEndpoint{
-		provider: "MockIR",
-		host:     "127.0.0.1",
-		fallback: "127.0.0.1",
-		path:     "/blob",
-		port:     port,
-		useTLS:   false,
+	dl := RunMultiStreamDownload(ctx, pn, "DOMESTIC", SpeedEndpoint{
+		Provider: "MockDomestic",
+		Host:     "127.0.0.1",
+		Fallback: "127.0.0.1",
+		Path:     "/blob",
+		Port:     port,
+		UseTLS:   false,
 	}, 450*time.Millisecond, false)
 
 	if !dl.OK || dl.BytesDown <= 0 || dl.DownloadMbps <= 0 {
 		t.Fatalf("offline RunMultiStreamDownload failed: %+v", dl)
 	}
 
-	upMbps, upBytes, upOK := MeasureHTTPUpload(ctx, pn, speedEndpoint{
-		provider: "MockUp",
-		host:     "127.0.0.1",
-		fallback: "127.0.0.1",
-		path:     "/__up",
-		port:     port,
-		useTLS:   false,
+	upMbps, upBytes, upOK := MeasureHTTPUpload(ctx, pn, SpeedEndpoint{
+		Provider: "MockUp",
+		Host:     "127.0.0.1",
+		Fallback: "127.0.0.1",
+		Path:     "/__up",
+		Port:     port,
+		UseTLS:   false,
 	}, "127.0.0.1", 512*1024, 2*time.Second)
 
 	if !upOK || upBytes <= 0 || upMbps <= 0 {
@@ -352,8 +393,8 @@ func TestOfflineSpeedtestVerdictAndHTMLGeneration(t *testing.T) {
 			LocalGateway:    LatencyTier{OK: true, MedianMs: 1.8, JitterMs: 0.4, LossPct: 0.0, Sent: 6, Received: 6},
 			DomesticTier:    LatencyTier{OK: true, MedianMs: 18.4, JitterMs: 1.9, LossPct: 0.0, Sent: 6, Received: 6},
 			ForeignTier:     LatencyTier{OK: true, MedianMs: 112.0, JitterMs: 18.3, LossPct: 16.7, Sent: 6, Received: 5},
-			Domestic:        SpeedtestSide{OK: true, Provider: "IranServer", TargetIP: "185.255.x.x", DownloadMbps: 85.4, UploadMbps: 19.2, UploadSupported: true, TTFBMs: 26.0, SamplesMbps: []float64{62.0, 84.1, 88.9, 85.4}},
-			International:   SpeedtestSide{OK: true, Provider: "Cloudflare", TargetIP: "162.159.x.x", DownloadMbps: 3.1, UploadMbps: 0.8, UploadSupported: true, TTFBMs: 145.0, SamplesMbps: []float64{4.1, 3.0, 2.8, 3.1}},
+			Domestic:        SpeedtestSide{OK: true, Provider: "MockDomestic", TargetIP: "185.255.x.x", DownloadMbps: 85.4, SingleStreamMbps: 48.2, MultiStreamMbps: 85.4, MultiStreamCount: 4, UploadMbps: 19.2, UploadSupported: true, TTFBMs: 26.0, SamplesMbps: []float64{62.0, 84.1, 88.9, 85.4}},
+			International:   SpeedtestSide{OK: true, Provider: "Cloudflare", TargetIP: "162.159.x.x", DownloadMbps: 3.1, SingleStreamMbps: 1.4, MultiStreamMbps: 3.1, MultiStreamCount: 4, UploadMbps: 0.8, UploadSupported: true, TTFBMs: 145.0, SamplesMbps: []float64{4.1, 3.0, 2.8, 3.1}},
 			DownloadRatio:   27.55,
 			BandwidthGapPct: 96.37,
 		},
@@ -441,5 +482,132 @@ func TestErrorCompactionAndRedaction(t *testing.T) {
 	}
 	if rep.DNS["udp53_1111_x"].Server != "1.1.1.1" {
 		t.Fatalf("public probe server should remain untouched: %q", rep.DNS["udp53_1111_x"].Server)
+	}
+}
+
+func TestRegionConfigFilesValid(t *testing.T) {
+	regDir := filepath.Join("..", "..", "regions")
+	for _, code := range []string{"ir", "cn", "ru", "global"} {
+		raw, err := os.ReadFile(filepath.Join(regDir, code+".json"))
+		if err != nil {
+			t.Fatalf("read %s.json: %v", code, err)
+		}
+		rc, pErr := ParseRegionConfig(raw)
+		if pErr != nil {
+			t.Fatalf("parse %s.json: %v", code, pErr)
+		}
+		if rc.Region != code {
+			t.Fatalf("expected region %q, got %q", code, rc.Region)
+		}
+		if rc.LabelEN == "" || rc.LabelFA == "" || rc.DomesticTierHost == "" {
+			t.Fatalf("missing required metadata in %s.json", code)
+		}
+		if len(rc.DomesticDownload) == 0 || len(rc.InternationalDownload) == 0 || len(rc.InternationalUpload) == 0 {
+			t.Fatalf("missing download/upload endpoints in %s.json", code)
+		}
+	}
+}
+
+func TestLoadRegionConfigFromServerCacheAndFallback(t *testing.T) {
+	sampleJSON := []byte(`{"region":"xx","label_en":"Test Region","label_fa":"منطقه تست","domestic_tier_host":"127.0.0.1","domestic_download":[{"provider":"TestMirror","host":"127.0.0.1","fallback":"127.0.0.1","path":"/blob","port":80,"use_tls":false}]}`)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.URL.Path == "/xx.json" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(sampleJSON)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	pn, err := NewProbeNet("", "127.0.0.1", nil, nil)
+	if err != nil {
+		t.Fatalf("NewProbeNet: %v", err)
+	}
+	cacheDir := t.TempDir()
+	ctx := context.Background()
+
+	rcInline, srcInline := LoadRegionConfig(ctx, pn, Options{RegionConfigJSON: sampleJSON, CacheDir: cacheDir})
+	if srcInline != "inline_json" || rcInline.Region != "xx" {
+		t.Fatalf("expected inline_json for xx, got %q / %q", srcInline, rcInline.Region)
+	}
+
+	rcURL, srcURL := LoadRegionConfig(ctx, pn, Options{
+		Region:          "xx",
+		RegionConfigURL: srv.URL + "/%s.json",
+		CacheDir:        cacheDir,
+	})
+	if srcURL != "custom_url" || rcURL.LabelEN != "Test Region" || hits.Load() != 1 {
+		t.Fatalf("unexpected custom_url load: src=%q label=%q hits=%d", srcURL, rcURL.LabelEN, hits.Load())
+	}
+
+	rcCache, srcCache := LoadRegionConfig(ctx, pn, Options{
+		Region:   "xx",
+		CacheDir: cacheDir,
+	})
+	if srcCache != "cache" || rcCache.LabelEN != "Test Region" {
+		t.Fatalf("expected cache hit for xx, got %q / %q", srcCache, rcCache.LabelEN)
+	}
+
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	rcFallback, srcFallback := LoadRegionConfig(cancelCtx, pn, Options{
+		Region:   "zz",
+		CacheDir: t.TempDir(),
+	})
+	if srcFallback != "builtin_global" || rcFallback.Region != "zz" || len(rcFallback.InternationalDownload) == 0 {
+		t.Fatalf("unexpected builtin_global fallback: src=%q rc=%+v", srcFallback, rcFallback)
+	}
+}
+
+func TestSingleMultiDownloadAndAdaptiveUpload(t *testing.T) {
+	blob := make([]byte, 2*1024*1024)
+	for i := range blob {
+		blob[i] = byte(i & 0xFF)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/__up" && r.Method == http.MethodPost {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+			return
+		}
+		if r.URL.Path == "/redir" {
+			http.Redirect(w, r, "/blob", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(blob)
+	}))
+	defer srv.Close()
+
+	_, portStr, err := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatalf("parse server addr: %v", err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatalf("parse port: %v", err)
+	}
+	pn, err := NewProbeNet("", "127.0.0.1", nil, nil)
+	if err != nil {
+		t.Fatalf("NewProbeNet: %v", err)
+	}
+
+	ctx := context.Background()
+	dl, winEP, _ := measureSideDownload(ctx, pn, "domestic", []SpeedEndpoint{
+		{Provider: "RedirectMirror", Host: "127.0.0.1", Fallback: "127.0.0.1", Path: "/redir", Port: port, UseTLS: false},
+	}, 900*time.Millisecond, false)
+	if !dl.OK || winEP.Provider != "RedirectMirror" || dl.SingleStreamMbps <= 0 || dl.MultiStreamMbps <= 0 || dl.MultiStreamCount != 4 {
+		t.Fatalf("measureSideDownload single+multi failed: %+v", dl)
+	}
+
+	bestUp, singleUp, multiUp, upBytes, upOK := MeasureAdaptiveUpload(ctx, pn, []SpeedEndpoint{
+		{Provider: "MockAdaptiveUp", Host: "127.0.0.1", Fallback: "127.0.0.1", Path: "/__up", Port: port, UseTLS: false},
+	}, 3*time.Second)
+	if !upOK || bestUp <= 0 || singleUp <= 0 || multiUp <= 0 || upBytes <= 0 {
+		t.Fatalf("MeasureAdaptiveUpload failed: ok=%v best=%.2f single=%.2f multi=%.2f bytes=%d", upOK, bestUp, singleUp, multiUp, upBytes)
 	}
 }

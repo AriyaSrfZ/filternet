@@ -277,7 +277,7 @@ func maxInt(a, b int) int {
 	return b
 }
 
-func HTTPHostProbe(ctx context.Context, pn *ProbeNet, ip, host string, timeout time.Duration) HTTPBlockResult {
+func HTTPHostProbe(ctx context.Context, pn *ProbeNet, ip, host string, timeout time.Duration, extraBlockSigs ...string) HTTPBlockResult {
 	res := HTTPBlockResult{}
 	conn, _, err := pn.DialTCP(ctx, ip, 80, timeout, true)
 	if err != nil {
@@ -316,15 +316,28 @@ func HTTPHostProbe(ctx context.Context, pn *ProbeNet, ip, host string, timeout t
 	low := strings.ToLower(raw)
 	if strings.Contains(low, "nsv1") || (strings.Contains(low, "10.10.34.") && !strings.Contains(low, "nsv2")) {
 		res.BlockSig = "ISP_HTTP_BLOCKPAGE_NSV1"
-	} else if strings.Contains(low, "nsv2") || strings.Contains(low, "mainpolicy") || strings.Contains(low, "peyvandha") {
+	} else if strings.Contains(low, "nsv2") || strings.Contains(low, "mainpolicy") {
 		res.BlockSig = "ISP_HTTP_BLOCKPAGE_NSV2"
-	} else if res.Status == 403 {
-		res.BlockSig = "HTTP_403"
+	} else {
+		for _, sig := range extraBlockSigs {
+			s := strings.ToLower(strings.TrimSpace(sig))
+			if s != "" && strings.Contains(low, s) {
+				res.BlockSig = "ISP_HTTP_BLOCKPAGE"
+				break
+			}
+		}
+		if res.BlockSig == "" && res.Status == 403 {
+			res.BlockSig = "HTTP_403"
+		}
 	}
 	return res
 }
 
 func RunDPIChecks(ctx context.Context, pn *ProbeNet) (map[string]TLSResult, HTTPBlockResult, HTTPFetchResult) {
+	return RunDPIChecksWithRegion(ctx, pn, nil)
+}
+
+func RunDPIChecksWithRegion(ctx context.Context, pn *ProbeNet, rc *RegionConfig) (map[string]TLSResult, HTTPBlockResult, HTTPFetchResult) {
 	type spec struct {
 		key  string
 		ip   string
@@ -361,10 +374,14 @@ func RunDPIChecks(ctx context.Context, pn *ProbeNet) (map[string]TLSResult, HTTP
 			mu.Unlock()
 		}(s)
 	}
+	var sigs []string
+	if rc != nil {
+		sigs = rc.HTTPBlockSignatures
+	}
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		httpBlk = HTTPHostProbe(ctx, pn, "78.46.170.2", "probe-test-404.pages.dev", 3*time.Second)
+		httpBlk = HTTPHostProbe(ctx, pn, "78.46.170.2", "probe-test-404.pages.dev", 3*time.Second, sigs...)
 	}()
 	go func() {
 		defer wg.Done()

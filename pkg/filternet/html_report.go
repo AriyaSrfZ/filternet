@@ -31,11 +31,13 @@ type htmlViewData struct {
 	DPIRows      []htmlRow
 	FastlyRows   []htmlRow
 	CloudRows    []htmlRow
-	RawJSON      string
+	RawJSON           string
 	IRSamplesN        int
 	EXTSamplesN       int
 	HasCloud          bool
 	SignedLatencyDiff string
+	DomesticLabelEN   string
+	DomesticLabelFA   string
 }
 
 func RenderHTMLBytes(rep *Report) ([]byte, error) {
@@ -199,6 +201,8 @@ func buildHTMLViewData(rep *Report) htmlViewData {
 		EXTSamplesN:       len(rep.Speedtest.International.SamplesMbps),
 		HasCloud:          len(cloudRows) > 0,
 		SignedLatencyDiff: diffStr,
+		DomesticLabelEN:   nonEmpty(rep.RegionLabelEN, "Domestic"),
+		DomesticLabelFA:   nonEmpty(rep.RegionLabelFA, "داخل کشور"),
 	}
 }
 
@@ -592,10 +596,11 @@ th {
       <span class="badge badge-dark mono">{{.Report.ReportID}}</span>
       <span class="badge badge-blue mono">{{.Report.OS}}/{{.Report.Arch}}</span>
       {{if .Report.OperatorLabel}}<span class="badge mono">{{.Report.OperatorLabel}}</span>{{end}}
+      {{if .Report.Region}}<span class="badge mono">REGION: {{.Report.Region}}</span>{{end}}
     </div>
     <div class="toolbar">
       <button class="btn" onclick="toggleLang()" data-fa="تغییر زبان (English)" data-en="Switch Language (فارسی)"></button>
-      <button class="btn btn-accent" onclick="window.print()" data-fa="چاپ / ذخیره PDF (شکایت ۱۹۵)" data-en="Print / Save PDF"></button>
+      <button class="btn btn-accent" onclick="window.print()" data-fa="چاپ / ذخیره PDF" data-en="Print / Save PDF"></button>
       <button class="btn" onclick="copyJSON()" id="copy-btn" data-fa="کپی گزارش JSON" data-en="Copy JSON"></button>
     </div>
   </div>
@@ -641,7 +646,7 @@ th {
     </div>
     <div class="card" style="margin-bottom:0;">
       <div class="card-title">
-        <span data-fa="لایه ۲: شبکه داخلی ایران" data-en="Tier 2: Domestic Iran Core"></span>
+        <span data-fa="لایه ۲: شبکه داخلی ({{.DomesticLabelFA}})" data-en="Tier 2: Domestic Core ({{.DomesticLabelEN}})"></span>
         {{if .Report.Speedtest.DomesticTier.OK}}<span class="badge badge-ok">OK</span>{{else}}<span class="badge badge-bad">DROP</span>{{end}}
       </div>
       <div class="metric-big mono" style="color:var(--teal);">{{printf "%.1f" .Report.Speedtest.DomesticTier.MedianMs}} ms</div>
@@ -663,15 +668,18 @@ th {
 
   <div class="card">
     <div class="card-title">
-      <span data-fa="مقایسه اسپیدتست داخل ایران در برابر خارج از کشور (مستندسازی شکایت)" data-en="Domestic Iran vs International Speedtest Comparison"></span>
+      <span data-fa="مقایسه اسپیدتست داخل کشور در برابر بین‌الملل" data-en="Domestic vs International Speedtest Comparison"></span>
       <span class="badge badge-dark mono">RATIO {{printf "%.2f" .Report.Speedtest.DownloadRatio}}x</span>
     </div>
     <div class="grid-2" style="margin-bottom:12px;">
       <div class="card spd-box-ir" style="margin-bottom:0;box-shadow:none;background:#FAFAF7;">
-        <div style="font-weight:900;color:var(--teal);" data-fa="سرعت داخل کشور (ایران)" data-en="Domestic Speed (Iran)"></div>
-        <div class="metric-big mono" style="margin:6px 0;color:var(--teal);">{{printf "%.2f" .Report.Speedtest.Domestic.DownloadMbps}} Mbps ↓</div>
+        <div style="font-weight:900;color:var(--teal);" data-fa="سرعت داخل کشور ({{.DomesticLabelFA}})" data-en="Domestic Speed ({{.DomesticLabelEN}})"></div>
+        <div class="metric-big mono" style="margin:6px 0;color:var(--teal);">
+          {{printf "%.2f" .Report.Speedtest.Domestic.DownloadMbps}} Mbps ↓{{if .Report.Speedtest.Domestic.UploadSupported}} · {{printf "%.2f" .Report.Speedtest.Domestic.UploadMbps}} Mbps ↑{{end}}
+        </div>
         <div class="muted mono">
           Provider: {{.Report.Speedtest.Domestic.Provider}} ({{.Report.Speedtest.Domestic.TargetIP}})<br>
+          {{if gt .Report.Speedtest.Domestic.SingleStreamMbps 0.0}}1-Conn: {{printf "%.2f" .Report.Speedtest.Domestic.SingleStreamMbps}} Mbps · {{.Report.Speedtest.Domestic.MultiStreamCount}}-Conn: {{printf "%.2f" .Report.Speedtest.Domestic.MultiStreamMbps}} Mbps<br>{{end}}
           TTFB: {{printf "%.0f" .Report.Speedtest.Domestic.TTFBMs}} ms · Bytes: {{.Report.Speedtest.Domestic.BytesDown}} · Latency: {{printf "%.1f" .Report.Speedtest.DomesticTier.MedianMs}} ms
         </div>
       </div>
@@ -682,6 +690,7 @@ th {
         </div>
         <div class="muted mono">
           Provider: {{.Report.Speedtest.International.Provider}} ({{.Report.Speedtest.International.TargetIP}})<br>
+          {{if gt .Report.Speedtest.International.SingleStreamMbps 0.0}}1-Conn: {{printf "%.2f" .Report.Speedtest.International.SingleStreamMbps}} Mbps · {{.Report.Speedtest.International.MultiStreamCount}}-Conn: {{printf "%.2f" .Report.Speedtest.International.MultiStreamMbps}} Mbps<br>{{end}}
           TTFB: {{printf "%.0f" .Report.Speedtest.International.TTFBMs}} ms · Latency Diff: {{.SignedLatencyDiff}} · Gap: {{printf "%.1f" .Report.Speedtest.BandwidthGapPct}}%
         </div>
       </div>
@@ -689,7 +698,7 @@ th {
     <div>
       {{.SpeedSVG}}
       <div class="legend">
-        <span><span class="dot" style="background:var(--teal);"></span><span data-fa="نمودار سرعت لحظه‌ای داخل کشور ({{.IRSamplesN}} نمونه)" data-en="Domestic IR Curve ({{.IRSamplesN}} samples)"></span></span>
+        <span><span class="dot" style="background:var(--teal);"></span><span data-fa="نمودار سرعت لحظه‌ای داخل کشور ({{.IRSamplesN}} نمونه)" data-en="Domestic Curve ({{.IRSamplesN}} samples)"></span></span>
         <span><span class="dot" style="background:var(--orange);"></span><span data-fa="نمودار سرعت لحظه‌ای بین‌الملل ({{.EXTSamplesN}} نمونه)" data-en="International Curve ({{.EXTSamplesN}} samples)"></span></span>
       </div>
     </div>

@@ -281,7 +281,7 @@ func PickLocalDNS() string {
 	return "127.0.0.1"
 }
 
-func RunDNSChecks(ctx context.Context, pn *ProbeNet) map[string]DNSResult {
+func RunDNSChecks(ctx context.Context, pn *ProbeNet, extra ...DNSProbeSpec) map[string]DNSResult {
 	stub := PickLocalDNS()
 	type spec struct {
 		key    string
@@ -296,11 +296,35 @@ func RunDNSChecks(ctx context.Context, pn *ProbeNet) map[string]DNSResult {
 		{"local_stub_https_rr", stub, 53, "udp", "cloudflare.com", 65},
 		{"udp53_8844_x", "8.8.4.4", 53, "udp", "x.com", 1},
 		{"udp53_8844_google", "8.8.4.4", 53, "udp", "google.com", 1},
-		{"udp53_8844_mci", "8.8.4.4", 53, "udp", "mci.ir", 1},
 		{"udp53_8844_https_rr", "8.8.4.4", 53, "udp", "cloudflare.com", 65},
 		{"udp53_1111_x", "1.1.1.1", 53, "udp", "x.com", 1},
 		{"udp5353_opendns_x", "208.67.222.222", 5353, "udp", "x.com", 1},
 		{"tcp5353_opendns_x", "208.67.222.222", 5353, "tcp", "x.com", 1},
+	}
+	for _, ex := range extra {
+		if ex.Key == "" || ex.Server == "" || ex.Domain == "" {
+			continue
+		}
+		port := ex.Port
+		if port <= 0 {
+			port = 53
+		}
+		proto := strings.ToLower(strings.TrimSpace(ex.Proto))
+		if proto != "tcp" {
+			proto = "udp"
+		}
+		qtype := ex.QType
+		if qtype == 0 {
+			qtype = 1
+		}
+		specs = append(specs, spec{
+			key:    ex.Key,
+			server: ex.Server,
+			port:   port,
+			proto:  proto,
+			domain: ex.Domain,
+			qtype:  qtype,
+		})
 	}
 	out := make(map[string]DNSResult, len(specs))
 	var mu sync.Mutex

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -29,20 +30,25 @@ type LatencyTier struct {
 }
 
 type SpeedtestSide struct {
-	Scope           string    `json:"scope"`
-	Provider        string    `json:"provider"`
-	Host            string    `json:"host"`
-	TargetIP        string    `json:"target_ip"`
-	OK              bool      `json:"ok"`
-	DownloadMbps    float64   `json:"download_mbps"`
-	UploadMbps      float64   `json:"upload_mbps"`
-	UploadSupported bool      `json:"upload_supported"`
-	TTFBMs          float64   `json:"ttfb_ms"`
-	BytesDown       int64     `json:"bytes_down"`
-	BytesUp         int64     `json:"bytes_up"`
-	DurationSec     float64   `json:"duration_sec"`
-	SamplesMbps     []float64 `json:"samples_mbps"`
-	Err             string    `json:"err,omitempty"`
+	Scope            string    `json:"scope"`
+	Provider         string    `json:"provider"`
+	Host             string    `json:"host"`
+	TargetIP         string    `json:"target_ip"`
+	OK               bool      `json:"ok"`
+	DownloadMbps     float64   `json:"download_mbps"`
+	SingleStreamMbps float64   `json:"single_stream_mbps"`
+	MultiStreamMbps  float64   `json:"multi_stream_mbps"`
+	MultiStreamCount int       `json:"multi_stream_count"`
+	UploadMbps       float64   `json:"upload_mbps"`
+	UploadSingleMbps float64   `json:"upload_single_mbps,omitempty"`
+	UploadMultiMbps  float64   `json:"upload_multi_mbps,omitempty"`
+	UploadSupported  bool      `json:"upload_supported"`
+	TTFBMs           float64   `json:"ttfb_ms"`
+	BytesDown        int64     `json:"bytes_down"`
+	BytesUp          int64     `json:"bytes_up"`
+	DurationSec      float64   `json:"duration_sec"`
+	SamplesMbps      []float64 `json:"samples_mbps"`
+	Err              string    `json:"err,omitempty"`
 }
 
 type SpeedtestReport struct {
@@ -54,15 +60,6 @@ type SpeedtestReport struct {
 	DownloadRatio   float64       `json:"download_ratio_ir_to_ext"`
 	LatencyDiffMs   float64       `json:"latency_diff_ms"`
 	BandwidthGapPct float64       `json:"bandwidth_gap_pct"`
-}
-
-type speedEndpoint struct {
-	provider string
-	host     string
-	fallback string
-	path     string
-	port     int
-	useTLS   bool
 }
 
 func MeasureTCPBurst(ctx context.Context, pn *ProbeNet, label, ip string, port, count int, timeout time.Duration, acceptRefused bool) LatencyTier {
@@ -160,13 +157,27 @@ func resolveHostCleanIP(ctx context.Context, pn *ProbeNet, host, fallback string
 	return fallback
 }
 
-func RunMultiStreamDownload(ctx context.Context, pn *ProbeNet, scope string, ep speedEndpoint, duration time.Duration, redact bool) SpeedtestSide {
+func RunMultiStreamDownload(ctx context.Context, pn *ProbeNet, scope string, ep SpeedEndpoint, duration time.Duration, redact bool) SpeedtestSide {
+	return RunStreamDownload(ctx, pn, scope, ep, 4, duration, redact)
+}
+
+func RunStreamDownload(ctx context.Context, pn *ProbeNet, scope string, ep SpeedEndpoint, streams int, duration time.Duration, redact bool) SpeedtestSide {
+	if streams < 1 {
+		streams = 1
+	}
+	if ep.Port <= 0 {
+		if ep.UseTLS {
+			ep.Port = 443
+		} else {
+			ep.Port = 80
+		}
+	}
 	side := SpeedtestSide{
 		Scope:    scope,
-		Provider: ep.provider,
-		Host:     ep.host,
+		Provider: ep.Provider,
+		Host:     ep.Host,
 	}
-	targetIP := resolveHostCleanIP(ctx, pn, ep.host, ep.fallback)
+	targetIP := resolveHostCleanIP(ctx, pn, ep.Host, ep.Fallback)
 	if targetIP == "" {
 		side.Err = "failed to resolve endpoint"
 		return side
@@ -183,8 +194,10 @@ func RunMultiStreamDownload(ctx context.Context, pn *ProbeNet, scope string, ep 
 	var totalBytes atomic.Int64
 	var firstByteNs atomic.Int64
 	startTime := time.Now()
-	streams := 2
-	maxTotalBytes := int64(12 * 1024 * 1024)
+	maxTotalBytes := int64(24 * 1024 * 1024)
+	if streams == 1 {
+		maxTotalBytes = int64(12 * 1024 * 1024)
+	}
 
 	var samples []float64
 	var sampMu sync.Mutex
@@ -223,22 +236,37 @@ func RunMultiStreamDownload(ctx context.Context, pn *ProbeNet, scope string, ep 
 			defer wg.Done()
 			reqStart := time.Now()
 			scheme := "http"
-			if ep.useTLS {
+			if ep.UseTLS {
 				scheme = "https"
 			}
-			hostHeader := ep.host
-			if (ep.useTLS && ep.port != 443) || (!ep.useTLS && ep.port != 80) {
-				hostHeader = net.JoinHostPort(ep.host, strconv.Itoa(ep.port))
+			hostHeader := ep.Host
+			if (ep.UseTLS && ep.Port != 443) || (!ep.UseTLS && ep.Port != 80) {
+				hostHeader = net.JoinHostPort(ep.hostOrEmpty(), strconv.Itoa(ep.Port))
 			}
 			tr := &http.Transport{
 				DisableKeepAlives: true,
 				ForceAttemptHTTP2: false,
-				DialContext: func(dctx context.Context, _ string, _ string) (net.Conn, error) {
-					c, _, err := pn.DialTCP(dctx, targetIP, ep.port, 3500*time.Millisecond, true)
+				DialContext: func(dctx context.Context, _ string, addr string) (net.Conn, error) {
+					h, pStr, splitErr := net.SplitHostPort(addr)
+					if splitErr != nil {
+						h = addr
+					}
+					dialPort := ep.Port
+					if pNum, pErr := strconv.Atoi(pStr); pErr == nil && pNum > 0 {
+						dialPort = pNum
+					}
+					dialIP := targetIP
+					if !strings.EqualFold(h, ep.Host) {
+						resolved := resolveHostCleanIP(dctx, pn, h, "")
+						if resolved == "" {
+							return nil, fmt.Errorf("failed to resolve redirect host %s", h)
+						}
+						dialIP = resolved
+					}
+					c, _, err := pn.DialTCP(dctx, dialIP, dialPort, 3500*time.Millisecond, true)
 					return c, err
 				},
 				TLSClientConfig: &tls.Config{
-					ServerName:         ep.host,
 					InsecureSkipVerify: false,
 					MinVersion:         tls.VersionTLS12,
 				},
@@ -246,18 +274,24 @@ func RunMultiStreamDownload(ctx context.Context, pn *ProbeNet, scope string, ep 
 			defer tr.CloseIdleConnections()
 			client := &http.Client{Transport: tr, Timeout: duration + 2*time.Second}
 
-			req, reqErr := http.NewRequestWithContext(runCtx, http.MethodGet, fmt.Sprintf("%s://%s%s", scheme, hostHeader, ep.path), nil)
+			req, reqErr := http.NewRequestWithContext(runCtx, http.MethodGet, fmt.Sprintf("%s://%s%s", scheme, hostHeader, ep.Path), nil)
 			if reqErr != nil {
 				return
 			}
-			req.Host = ep.host
-			req.Header.Set("User-Agent", "Mozilla/5.0 FilterNet/2.1")
-			req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", streamIdx*6291456, streamIdx*6291456+6291455))
+			req.Host = ep.Host
+			req.Header.Set("User-Agent", "Mozilla/5.0 FilterNet/2.2")
+			if !strings.Contains(ep.Path, "__down") {
+				if streams == 1 {
+					req.Header.Set("Range", "bytes=0-12582911")
+				} else {
+					req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", streamIdx*6291456, streamIdx*6291456+6291455))
+				}
+			}
 			resp, doErr := client.Do(req)
 			if doErr != nil {
 				errMu.Lock()
 				if firstErr == "" {
-					firstErr = doErr.Error()
+					firstErr = CompactNetErr(doErr)
 				}
 				errMu.Unlock()
 				return
@@ -304,6 +338,12 @@ func RunMultiStreamDownload(ctx context.Context, pn *ProbeNet, scope string, ep 
 	if dlBytes > 0 {
 		side.OK = true
 		side.DownloadMbps = round2((float64(dlBytes) * 8.0) / (elapsed * 1_000_000.0))
+		if streams == 1 {
+			side.SingleStreamMbps = side.DownloadMbps
+		} else {
+			side.MultiStreamMbps = side.DownloadMbps
+			side.MultiStreamCount = streams
+		}
 		sampMu.Lock()
 		if len(samples) < 2 {
 			samples = []float64{side.DownloadMbps, side.DownloadMbps}
@@ -318,6 +358,52 @@ func RunMultiStreamDownload(ctx context.Context, pn *ProbeNet, scope string, ep 
 	side.SamplesMbps = samples
 	sampMu.Unlock()
 	return side
+}
+
+func (ep SpeedEndpoint) hostOrEmpty() string {
+	return ep.Host
+}
+
+func measureSideDownload(ctx context.Context, pn *ProbeNet, scope string, candidates []SpeedEndpoint, duration time.Duration, redact bool) (SpeedtestSide, SpeedEndpoint, string) {
+	singleDur := duration / 2
+	if singleDur < 1500*time.Millisecond {
+		singleDur = 1500 * time.Millisecond
+	}
+	if singleDur > 3*time.Second {
+		singleDur = 3 * time.Second
+	}
+	multiDur := duration
+	if multiDur < 2*time.Second {
+		multiDur = 2 * time.Second
+	}
+
+	var bestFallback SpeedtestSide
+	for _, cand := range candidates {
+		singleRes := RunStreamDownload(ctx, pn, scope, cand, 1, singleDur, redact)
+		if singleRes.OK && singleRes.BytesDown >= 32768 {
+			multiRes := RunStreamDownload(ctx, pn, scope, cand, 4, multiDur, redact)
+			combined := singleRes
+			combined.MultiStreamCount = 4
+			if multiRes.OK && multiRes.BytesDown > 0 {
+				combined.MultiStreamMbps = multiRes.DownloadMbps
+				combined.DownloadMbps = multiRes.DownloadMbps
+				combined.BytesDown = singleRes.BytesDown + multiRes.BytesDown
+				combined.DurationSec = round2(singleRes.DurationSec + multiRes.DurationSec)
+				if len(multiRes.SamplesMbps) > 0 {
+					combined.SamplesMbps = multiRes.SamplesMbps
+				}
+			} else {
+				combined.MultiStreamMbps = singleRes.DownloadMbps
+				combined.DownloadMbps = singleRes.DownloadMbps
+			}
+			cleanIP := resolveHostCleanIP(ctx, pn, cand.Host, cand.Fallback)
+			return combined, cand, cleanIP
+		}
+		if !bestFallback.OK {
+			bestFallback = singleRes
+		}
+	}
+	return bestFallback, SpeedEndpoint{}, ""
 }
 
 type uploadMeterReader struct {
@@ -343,24 +429,31 @@ func (u *uploadMeterReader) Read(p []byte) (int, error) {
 	return toSend, nil
 }
 
-func MeasureHTTPUpload(ctx context.Context, pn *ProbeNet, ep speedEndpoint, targetIP string, maxBytes int64, timeout time.Duration) (float64, int64, bool) {
+func MeasureHTTPUpload(ctx context.Context, pn *ProbeNet, ep SpeedEndpoint, targetIP string, maxBytes int64, timeout time.Duration) (float64, int64, bool) {
 	if targetIP == "" {
 		return 0, 0, false
+	}
+	if ep.Port <= 0 {
+		if ep.UseTLS {
+			ep.Port = 443
+		} else {
+			ep.Port = 80
+		}
 	}
 	uCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	scheme := "http"
-	if ep.useTLS {
+	if ep.UseTLS {
 		scheme = "https"
 	}
 	tr := &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(dctx context.Context, _ string, _ string) (net.Conn, error) {
-			c, _, err := pn.DialTCP(dctx, targetIP, ep.port, 3*time.Second, true)
+			c, _, err := pn.DialTCP(dctx, targetIP, ep.Port, 3*time.Second, true)
 			return c, err
 		},
 		TLSClientConfig: &tls.Config{
-			ServerName: ep.host,
+			ServerName: ep.Host,
 			MinVersion: tls.VersionTLS12,
 		},
 	}
@@ -371,19 +464,19 @@ func MeasureHTTPUpload(ctx context.Context, pn *ProbeNet, ep speedEndpoint, targ
 	for i := range chunk {
 		chunk[i] = 'F'
 	}
-	hostHeader := ep.host
-	if (ep.useTLS && ep.port != 443) || (!ep.useTLS && ep.port != 80) {
-		hostHeader = net.JoinHostPort(ep.host, strconv.Itoa(ep.port))
+	hostHeader := ep.Host
+	if (ep.UseTLS && ep.Port != 443) || (!ep.UseTLS && ep.Port != 80) {
+		hostHeader = net.JoinHostPort(ep.Host, strconv.Itoa(ep.Port))
 	}
 	mr := &uploadMeterReader{remaining: maxBytes, chunk: chunk}
-	req, err := http.NewRequestWithContext(uCtx, http.MethodPost, fmt.Sprintf("%s://%s%s", scheme, hostHeader, ep.path), mr)
+	req, err := http.NewRequestWithContext(uCtx, http.MethodPost, fmt.Sprintf("%s://%s%s", scheme, hostHeader, ep.Path), mr)
 	if err != nil {
 		return 0, 0, false
 	}
-	req.Host = ep.host
+	req.Host = ep.Host
 	req.ContentLength = maxBytes
 	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("User-Agent", "FilterNet/2.1")
+	req.Header.Set("User-Agent", "FilterNet/2.2")
 
 	t0 := time.Now()
 	resp, err := client.Do(req)
@@ -405,7 +498,83 @@ func MeasureHTTPUpload(ctx context.Context, pn *ProbeNet, ep speedEndpoint, targ
 	return 0, sent, false
 }
 
+func MeasureAdaptiveUpload(ctx context.Context, pn *ProbeNet, candidates []SpeedEndpoint, timeout time.Duration) (float64, float64, float64, int64, bool) {
+	for _, ep := range candidates {
+		ip := resolveHostCleanIP(ctx, pn, ep.Host, ep.Fallback)
+		if ip == "" {
+			continue
+		}
+		probeBytes := int64(98304)
+		probeMbps, probeSent, ok := MeasureHTTPUpload(ctx, pn, ep, ip, probeBytes, 4500*time.Millisecond)
+		if !ok || probeSent <= 0 {
+			continue
+		}
+		singleMbps := probeMbps
+		totalBytes := probeSent
+		scaledBytes := int64(probeMbps * 125000.0 * 2.0)
+		if scaledBytes < 262144 {
+			scaledBytes = 262144
+		}
+		if scaledBytes > 2*1024*1024 {
+			scaledBytes = 2 * 1024 * 1024
+		}
+		if probeMbps >= 0.5 {
+			if sMbps, sBytes, sOK := MeasureHTTPUpload(ctx, pn, ep, ip, scaledBytes, timeout); sOK && sBytes > 0 {
+				singleMbps = sMbps
+				totalBytes += sBytes
+			}
+		}
+		multiMbps := singleMbps
+		if singleMbps >= 1.0 {
+			perStream := scaledBytes / 2
+			if perStream < 262144 {
+				perStream = 262144
+			}
+			if perStream > 1024*1024 {
+				perStream = 1024 * 1024
+			}
+			var wg sync.WaitGroup
+			var multiBytes atomic.Int64
+			var multiOK atomic.Bool
+			t0 := time.Now()
+			for i := 0; i < 2; i++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					if _, b, uOK := MeasureHTTPUpload(ctx, pn, ep, ip, perStream, timeout); uOK && b > 0 {
+						multiBytes.Add(b)
+						multiOK.Store(true)
+					}
+				}()
+			}
+			wg.Wait()
+			el := time.Since(t0).Seconds()
+			if el < 0.005 {
+				el = 0.005
+			}
+			mb := multiBytes.Load()
+			if multiOK.Load() && mb > 0 {
+				multiMbps = round2((float64(mb) * 8.0) / (el * 1_000_000.0))
+				totalBytes += mb
+			}
+		}
+		bestMbps := singleMbps
+		if multiMbps > bestMbps {
+			bestMbps = multiMbps
+		}
+		return bestMbps, singleMbps, multiMbps, totalBytes, true
+	}
+	return 0, 0, 0, 0, false
+}
+
 func RunSpeedtestComparison(ctx context.Context, pn *ProbeNet, duration time.Duration, redact bool) SpeedtestReport {
+	return RunSpeedtestComparisonWithRegion(ctx, pn, nil, duration, redact)
+}
+
+func RunSpeedtestComparisonWithRegion(ctx context.Context, pn *ProbeNet, rc *RegionConfig, duration time.Duration, redact bool) SpeedtestReport {
+	if rc == nil {
+		rc = DefaultGlobalRegionConfig()
+	}
 	rep := SpeedtestReport{}
 	gw := DetectDefaultGateway()
 	if gw == "" {
@@ -424,8 +593,16 @@ func RunSpeedtestComparison(ctx context.Context, pn *ProbeNet, duration time.Dur
 	}()
 	go func() {
 		defer wg.Done()
-		irIP := resolveHostCleanIP(ctx, pn, "mirror.arvancloud.ir", "185.143.234.235")
-		rep.DomesticTier = MeasureTCPBurst(ctx, pn, "Domestic IR (ArvanCloud)", irIP, 443, 5, 2200*time.Millisecond, false)
+		domIP := resolveHostCleanIP(ctx, pn, rc.DomesticTierHost, rc.DomesticTierFallback)
+		port := rc.DomesticTierPort
+		if port <= 0 {
+			port = 443
+		}
+		label := rc.DomesticTierLabel
+		if label == "" {
+			label = "Domestic (" + rc.LabelEN + ")"
+		}
+		rep.DomesticTier = MeasureTCPBurst(ctx, pn, label, domIP, port, 5, 2200*time.Millisecond, false)
 	}()
 	go func() {
 		defer wg.Done()
@@ -433,47 +610,38 @@ func RunSpeedtestComparison(ctx context.Context, pn *ProbeNet, duration time.Dur
 	}()
 	wg.Wait()
 
-	irCandidates := []speedEndpoint{
-		{provider: "IranServer Ubuntu Mirror", host: "mirror.iranserver.com", fallback: "185.255.89.114", path: "/ubuntu/ls-lR.gz", port: 80, useTLS: false},
-		{provider: "ArvanCloud Mirror", host: "mirror.arvancloud.ir", fallback: "185.143.234.235", path: "/ubuntu/ls-lR.gz", port: 443, useTLS: true},
-		{provider: "IR Archive Ubuntu", host: "ir.archive.ubuntu.com", fallback: "217.198.190.6", path: "/ubuntu/ls-lR.gz", port: 80, useTLS: false},
-	}
-	for _, cand := range irCandidates {
-		res := RunMultiStreamDownload(ctx, pn, "domestic", cand, duration, redact)
-		if res.OK && res.BytesDown >= 65536 {
-			rep.Domestic = res
-			break
-		}
-		if !rep.Domestic.OK {
-			rep.Domestic = res
-		}
-	}
+	domRes, _, _ := measureSideDownload(ctx, pn, "domestic", rc.DomesticDownload, duration, redact)
+	rep.Domestic = domRes
 
-	extCandidates := []speedEndpoint{
-		{provider: "Cloudflare Global Speedtest", host: "speed.cloudflare.com", fallback: "162.159.140.220", path: "/__down?bytes=6000000", port: 443, useTLS: true},
-		{provider: "Vultr Amsterdam", host: "ams-nl-ping.vultr.com", fallback: "108.61.198.102", path: "/vultr.com.100MB.bin", port: 443, useTLS: true},
-		{provider: "Hetzner FSN1", host: "fsn1-speed.hetzner.com", fallback: "78.46.170.2", path: "/100MB.bin", port: 443, useTLS: true},
-	}
-	var extCleanIP string
-	for _, cand := range extCandidates {
-		res := RunMultiStreamDownload(ctx, pn, "international", cand, duration, redact)
-		if res.OK && res.BytesDown >= 65536 {
-			rep.International = res
-			extCleanIP = resolveHostCleanIP(ctx, pn, cand.host, cand.fallback)
-			break
-		}
-		if !rep.International.OK {
-			rep.International = res
-		}
-	}
+	extRes, _, _ := measureSideDownload(ctx, pn, "international", rc.InternationalDownload, duration, redact)
+	rep.International = extRes
 
-	if rep.International.Host == "speed.cloudflare.com" && extCleanIP != "" {
-		upEP := speedEndpoint{provider: "Cloudflare Upload", host: "speed.cloudflare.com", path: "/__up", port: 443, useTLS: true}
-		upMbps, upBytes, upOK := MeasureHTTPUpload(ctx, pn, upEP, extCleanIP, 524288, 4500*time.Millisecond)
-		rep.International.UploadMbps = upMbps
-		rep.International.BytesUp = upBytes
-		rep.International.UploadSupported = upOK
+	var upWg sync.WaitGroup
+	if len(rc.DomesticUpload) > 0 {
+		upWg.Add(1)
+		go func() {
+			defer upWg.Done()
+			best, single, multi, bytesUp, ok := MeasureAdaptiveUpload(ctx, pn, rc.DomesticUpload, 5*time.Second)
+			rep.Domestic.UploadMbps = best
+			rep.Domestic.UploadSingleMbps = single
+			rep.Domestic.UploadMultiMbps = multi
+			rep.Domestic.BytesUp = bytesUp
+			rep.Domestic.UploadSupported = ok
+		}()
 	}
+	if len(rc.InternationalUpload) > 0 {
+		upWg.Add(1)
+		go func() {
+			defer upWg.Done()
+			best, single, multi, bytesUp, ok := MeasureAdaptiveUpload(ctx, pn, rc.InternationalUpload, 5*time.Second)
+			rep.International.UploadMbps = best
+			rep.International.UploadSingleMbps = single
+			rep.International.UploadMultiMbps = multi
+			rep.International.BytesUp = bytesUp
+			rep.International.UploadSupported = ok
+		}()
+	}
+	upWg.Wait()
 
 	if rep.Domestic.DownloadMbps > 0 && rep.International.DownloadMbps > 0 {
 		rep.DownloadRatio = round2(rep.Domestic.DownloadMbps / rep.International.DownloadMbps)

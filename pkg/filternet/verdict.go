@@ -168,15 +168,37 @@ func BuildDiagnosisSummary(rep *Report) DiagnosisSummary {
 	}
 
 	if st.Domestic.OK || st.International.OK {
+		domLabelEN := nonEmpty(rep.RegionLabelEN, "Domestic")
+		domLabelFA := nonEmpty(rep.RegionLabelFA, "داخل کشور")
+		domStreamsEN := fmt.Sprintf("%.2f Mbps", st.Domestic.DownloadMbps)
+		domStreamsFA := fmt.Sprintf("%.2f Mbps", st.Domestic.DownloadMbps)
+		if st.Domestic.SingleStreamMbps > 0 && st.Domestic.MultiStreamMbps > 0 {
+			n := st.Domestic.MultiStreamCount
+			if n <= 0 {
+				n = 4
+			}
+			domStreamsEN = fmt.Sprintf("%.2f Mbps (1-conn %.2f / %d-conn %.2f)", st.Domestic.DownloadMbps, st.Domestic.SingleStreamMbps, n, st.Domestic.MultiStreamMbps)
+			domStreamsFA = fmt.Sprintf("%.2f Mbps (تک‌کانکشن %.2f / %dکانکشن %.2f)", st.Domestic.DownloadMbps, st.Domestic.SingleStreamMbps, n, st.Domestic.MultiStreamMbps)
+		}
+		extStreamsEN := fmt.Sprintf("%.2f Mbps", st.International.DownloadMbps)
+		extStreamsFA := fmt.Sprintf("%.2f Mbps", st.International.DownloadMbps)
+		if st.International.SingleStreamMbps > 0 && st.International.MultiStreamMbps > 0 {
+			n := st.International.MultiStreamCount
+			if n <= 0 {
+				n = 4
+			}
+			extStreamsEN = fmt.Sprintf("%.2f Mbps (1-conn %.2f / %d-conn %.2f)", st.International.DownloadMbps, st.International.SingleStreamMbps, n, st.International.MultiStreamMbps)
+			extStreamsFA = fmt.Sprintf("%.2f Mbps (تک‌کانکشن %.2f / %dکانکشن %.2f)", st.International.DownloadMbps, st.International.SingleStreamMbps, n, st.International.MultiStreamMbps)
+		}
 		sum.FindingsEN = append(sum.FindingsEN, fmt.Sprintf(
-			"Speed Comparison: Domestic IR %s achieved %.2f Mbps (p50 %.1f ms) vs International %s %.2f Mbps (p50 %.1f ms).",
-			st.Domestic.Provider, st.Domestic.DownloadMbps, st.DomesticTier.MedianMs,
-			st.International.Provider, st.International.DownloadMbps, st.ForeignTier.MedianMs,
+			"Speed Comparison: Domestic (%s) %s achieved %s (p50 %.1f ms) vs International %s %s (p50 %.1f ms).",
+			domLabelEN, st.Domestic.Provider, domStreamsEN, st.DomesticTier.MedianMs,
+			st.International.Provider, extStreamsEN, st.ForeignTier.MedianMs,
 		))
 		sum.FindingsFA = append(sum.FindingsFA, fmt.Sprintf(
-			"مقایسه سرعت واقعی: دانلود داخل ایران (%s) برابر %.2f Mbps با پینگ %.1f ms در برابر مسیر بین‌الملل (%s) برابر %.2f Mbps و پینگ %.1f ms.",
-			st.Domestic.Provider, st.Domestic.DownloadMbps, st.DomesticTier.MedianMs,
-			st.International.Provider, st.International.DownloadMbps, st.ForeignTier.MedianMs,
+			"مقایسه سرعت واقعی: دانلود داخل کشور (%s · %s) برابر %s با پینگ %.1f ms در برابر مسیر بین‌الملل (%s) برابر %s و پینگ %.1f ms.",
+			domLabelFA, st.Domestic.Provider, domStreamsFA, st.DomesticTier.MedianMs,
+			st.International.Provider, extStreamsFA, st.ForeignTier.MedianMs,
 		))
 	}
 	if sum.DNSSpoofed {

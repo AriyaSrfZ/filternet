@@ -261,10 +261,10 @@ func (pn *ProbeNet) FetchHTTPPinned(
 	for {
 		n, rErr := resp.Body.Read(buf)
 		if n > 0 {
-			if int64(len(preview)) < 16384 {
+			if int64(len(preview)) < 65536 {
 				take := n
-				if int64(len(preview))+int64(take) > 16384 {
-					take = int(16384 - len(preview))
+				if int64(len(preview))+int64(take) > 65536 {
+					take = int(65536 - len(preview))
 				}
 				preview = append(preview, buf[:take]...)
 			}
