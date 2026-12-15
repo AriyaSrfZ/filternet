@@ -100,7 +100,7 @@ func TestMetadataAndBranding(t *testing.T) {
 	if Author != "Aiden Azad" {
 		t.Fatalf("unexpected Author: %s", Author)
 	}
-	if Version != "2.2.0" {
+	if Version != "2.3.0" {
 		t.Fatalf("unexpected Version: %s", Version)
 	}
 	if RepoURL != "https://github.com/v7lthronyx1/filternet" {
@@ -362,11 +362,15 @@ func TestOfflineSpeedtestVerdictAndHTMLGeneration(t *testing.T) {
 		Lang:           "fa",
 		Redacted:       true,
 		DNS: map[string]DNSResult{
-			"isp_x":      {OK: true, Server: "198.51.100.1", Port: 53, Proto: "UDP", Domain: "x.com", QType: 1, Verdict: "SINKHOLE (10.10.34.36)", RTTMs: 14.2},
-			"cf_httpsrr": {OK: true, Server: "1.1.1.1", Port: 53, Proto: "UDP", Domain: "cloudflare.com", QType: 65, Verdict: "STRIPPED (HTTPS_RR=0)", RTTMs: 28.5},
+			"isp_x":        {OK: true, Server: "198.51.100.1", Port: 53, Proto: "UDP", Domain: "x.com", QType: 1, Verdict: "SINKHOLE (10.10.34.36)", RTTMs: 14.2},
+			"tcp53_1111_x": {OK: true, Server: "1.1.1.1", Port: 53, Proto: "TCP", Domain: "x.com", QType: 1, Verdict: "OK (104.244.42.129)", RTTMs: 41.0},
+			"cf_httpsrr":   {OK: true, Server: "1.1.1.1", Port: 53, Proto: "UDP", Domain: "cloudflare.com", QType: 65, Verdict: "STRIPPED (HTTPS_RR=0)", RTTMs: 28.5},
 		},
 		Protocols: ProtocolSuite{
 			PortQuiz443:     PortCheckResult{OK: true, RTTMs: 52.1},
+			PortQuiz2083:    PortCheckResult{OK: false, Err: "TIMEOUT"},
+			PortQuiz8443:    PortCheckResult{OK: false, Err: "TIMEOUT"},
+			PortQuiz51820:   PortCheckResult{OK: false, Err: "TIMEOUT"},
 			DoT1111:         DoTCheckResult{TCP: true, TLSOK: false, Err: "timeout"},
 			DoTAdGuard:      DoTCheckResult{TCP: false, TLSOK: false, Err: "timeout"},
 			QUICCF443:       QUICCheckResult{OK: false, Err: "timeout"},
@@ -378,7 +382,7 @@ func TestOfflineSpeedtestVerdictAndHTMLGeneration(t *testing.T) {
 		DPI: map[string]TLSResult{
 			"synthetic_hetzner_404":  {OK: false, Outcome: "TCP_TIMEOUT"},
 			"synthetic_hetzner_ctrl": {OK: true, Outcome: "TLS_SERVER_HELLO"},
-			"x_normal":               {OK: false, Outcome: "TCP_RST_INJECTED"},
+			"x_normal":               {OK: false, Outcome: "RAW_HTTP_HTTP/1.1 302 found"},
 			"x_rec_split_2":          {OK: true, Outcome: "TLS_SERVER_HELLO", TCPMs: 41.2, TLSMs: 95.3},
 		},
 		Fastly: map[string]FastlyResult{
@@ -401,8 +405,19 @@ func TestOfflineSpeedtestVerdictAndHTMLGeneration(t *testing.T) {
 	}
 
 	rep.Summary = BuildDiagnosisSummary(rep)
-	if !rep.Summary.DNSSpoofed || !rep.Summary.SNIResetConfirmed || rep.Summary.BestEvasionMethod != "tls_record_fragment" {
+	if !rep.Summary.DNSSpoofed || !rep.Summary.SNIResetConfirmed || !rep.Summary.InlineHTTP302Injected || !rep.Summary.TCP53CleanFallback || !rep.Summary.AltPortsBlocked || rep.Summary.BestEvasionMethod != "tls_record_fragment" {
 		t.Fatalf("unexpected Summary diagnosis: %+v", rep.Summary)
+	}
+	split2bRep := &Report{
+		DPI: map[string]TLSResult{
+			"x_normal":      {OK: false, Outcome: "RAW_HTTP_HTTP/1.1 302 found"},
+			"x_split_2b":    {OK: true, Outcome: "TLS_SERVER_HELLO"},
+			"x_rec_split_2": {OK: false, Outcome: "TCP_RST_INJECTED"},
+		},
+	}
+	split2bSum := BuildDiagnosisSummary(split2bRep)
+	if !split2bSum.InlineHTTP302Injected || split2bSum.BestEvasionMethod != "tcp_split_2b" || split2bSum.RecommendedFragment != "tlshello,2-10,1-3" {
+		t.Fatalf("expected tcp_split_2b evasion priority, got %+v", split2bSum)
 	}
 	if rep.Summary.HealthScore >= 70 {
 		t.Fatalf("expected degraded HealthScore, got %d", rep.Summary.HealthScore)

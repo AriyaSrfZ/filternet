@@ -47,6 +47,11 @@ BLOCKED_SNI_PATTERNS = (
     "cnn.com",
     "discord.com",
     "signal.org",
+    "pages.dev",
+    "netlify.app",
+    "herokuapp.com",
+    "firebaseapp.com",
+    "digitaloceanspaces.com",
 )
 
 HIGH_RISK_ASN_KEYWORDS = (
@@ -107,6 +112,15 @@ IRAN_FILTERING_PROFILES = {
         "dns": "https://1.1.1.1/dns-query",
         "avoid_udp_primary": False,
         "notes": "Deploys both anti-DPI TCP stacks for restricted ISPs and high-speed UDP/WG stacks for cleaner fiber/VDSL lines.",
+    },
+    "iran-adsl-tci": {
+        "title": "Iran TCI/Mokhaberat ADSL AS58224 (TCP/443 Only + split_2b Fragment + No UDP)",
+        "protocols": ["vless-reality-xhttp", "vless-reality-vision", "trojan-tls"],
+        "use_fragment": True,
+        "fragment": {"packets": "tlshello", "length": "2-10", "interval": "1-3"},
+        "dns": "https://1.1.1.1/dns-query",
+        "avoid_udp_primary": True,
+        "notes": "Tuned for AS58224 where inline HTTP 302 (TTL=54) is injected into TLS/443 & DoT/853, 14 alt ports (8443/2083/51820) and 100% UDP/QUIC are dropped, and 2-byte TCP split (split_2b) bypasses 100%.",
     },
 }
 

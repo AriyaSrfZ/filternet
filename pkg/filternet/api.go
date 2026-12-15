@@ -19,7 +19,7 @@ const (
 	AppName = "FilterNet"
 	Brand   = "V7lthronyx"
 	Author  = "Aiden Azad"
-	Version = "2.2.0"
+	Version = "2.3.0"
 	RepoURL = "https://github.com/v7lthronyx1/filternet"
 )
 
@@ -287,6 +287,8 @@ func redactSensitiveReportFields(rep *Report, rawSourceIP string) {
 	}
 	rep.Protocols.PortQuiz443.Err = scrub(rep.Protocols.PortQuiz443.Err)
 	rep.Protocols.PortQuiz853.Err = scrub(rep.Protocols.PortQuiz853.Err)
+	rep.Protocols.PortQuiz2083.Err = scrub(rep.Protocols.PortQuiz2083.Err)
+	rep.Protocols.PortQuiz8443.Err = scrub(rep.Protocols.PortQuiz8443.Err)
 	rep.Protocols.PortQuiz51820.Err = scrub(rep.Protocols.PortQuiz51820.Err)
 	rep.Protocols.DoT1111.Err = scrub(rep.Protocols.DoT1111.Err)
 	rep.Protocols.DoTAdGuard.Err = scrub(rep.Protocols.DoTAdGuard.Err)

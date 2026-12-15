@@ -57,17 +57,17 @@ func ProbeFastlyDebianFull(ctx context.Context, pn *ProbeNet, ip string, timeout
 		ctx,
 		ip,
 		"deb.debian.org",
-		"/debian/dists/stable/Release",
+		"/debian/dists/stable/main/binary-amd64/Packages.xz",
 		80,
 		false,
 		false,
 		http.MethodGet,
 		nil,
-		nil,
+		map[string]string{"Range": "bytes=0-327679"},
 		0,
 		timeout,
 	)
-	complete := r.OK && r.HTTPCode == 200 && r.Bytes >= 100000
+	complete := r.OK && (r.HTTPCode == 200 || r.HTTPCode == 206) && r.Bytes >= 300000
 	var stage string
 	switch {
 	case complete:
@@ -78,6 +78,8 @@ func ProbeFastlyDebianFull(ctx context.Context, pn *ProbeNet, ip string, timeout
 		stage = "early_5kb"
 	case r.Bytes < 120000:
 		stage = "mid_41kb"
+	case r.Bytes < 300000:
+		stage = "mid_128kb"
 	default:
 		stage = "partial"
 	}

@@ -54,7 +54,7 @@ class TestFilterNetOffline(unittest.TestCase):
         self.assertEqual(APP_NAME, "FilterNet")
         self.assertEqual(BRAND, "V7lthronyx")
         self.assertEqual(AUTHOR, "Aiden Azad")
-        self.assertEqual(__version__, "2.1.0")
+        self.assertEqual(__version__, "2.3.0")
         self.assertIn("v7lthronyx1/filternet", REPO_URL)
 
     def test_no_comments_in_code_or_configs(self):
@@ -144,9 +144,9 @@ class TestFilterNetOffline(unittest.TestCase):
 
     def test_fastly_41kb_stall_detection(self):
         def fake_full(ip, **_kwargs):
-            if ip == "151.101.130.132":
+            if ip in ("151.101.130.132", "146.75.118.132"):
                 return {"rc": 28, "http_code": 200, "bytes": 41200, "mbps": 0.4, "stalled": True, "stall_stage": "mid_41kb", "err": "stalled"}
-            return {"rc": 0, "http_code": 200, "bytes": 280000, "mbps": 12.0, "stalled": False, "stall_stage": "ok", "err": None}
+            return {"rc": 0, "http_code": 200, "bytes": 327680, "mbps": 12.0, "stalled": False, "stall_stage": "ok", "err": None}
 
         with patch("filternet.fastly.probe_fastly_debian_full", side_effect=fake_full), patch(
             "filternet.fastly.http_fetch_pinned",
@@ -154,7 +154,7 @@ class TestFilterNetOffline(unittest.TestCase):
         ):
             res = pick_healthy_mirrors()
             self.assertIsNotNone(res)
-            self.assertEqual(res["deb.debian.org"], "146.75.118.132")
+            self.assertEqual(res["deb.debian.org"], "151.101.18.132")
 
     def test_wg_conf_prepare(self):
         raw = (
@@ -229,8 +229,11 @@ class TestFilterNetOffline(unittest.TestCase):
     def test_vps_audit_classification_and_sni(self):
         self.assertFalse(is_clean_sni_name("x.com"))
         self.assertFalse(is_clean_sni_name("sub.wikipedia.org"))
+        self.assertFalse(is_clean_sni_name("my-app.pages.dev"))
         self.assertFalse(is_clean_sni_name("example.ir"))
         self.assertTrue(is_clean_sni_name("speed.cloudflare.com"))
+        from filternet.vps_audit import IRAN_FILTERING_PROFILES
+        self.assertIn("iran-adsl-tci", IRAN_FILTERING_PROFILES)
         do_risk = classify_vps_provider("DigitalOcean, LLC")
         self.assertEqual(do_risk["risk"], "high")
         self.assertEqual(do_risk["recommended_profile"], "iran-cdn-rescue")
@@ -370,16 +373,21 @@ class TestFilterNetOffline(unittest.TestCase):
 
         probe_rec = {
             "root_cause": {"verdict": "ISP_CORE_FILTERING_CONFIRMED"},
-            "dns": {},
+            "dns": {
+                "udp53_8844_x": {"ok": True, "ips": ["10.10.34.35"]},
+                "tcp53_1111_x": {"ok": True, "ips": ["104.244.42.129"]},
+            },
             "protocols": {
                 "portquiz_443": {"ok": True},
+                "portquiz_8443": {"ok": False},
+                "portquiz_2083": {"ok": False},
                 "doh_ip_1111": {"ok": True},
                 "doh_domain_cf": {"ok": False},
                 "quic_cf_443": {"ok": False},
                 "doq_adguard_853": {"ok": False},
             },
             "dpi": {
-                "x_normal": {"ok": False},
+                "x_normal": {"ok": False, "outcome": "RAW_HTTP_HTTP/1.1 302 found"},
                 "x_split_2b": {"ok": False},
                 "x_rec_split_2": {"ok": True},
                 "synthetic_hetzner_404": {"ok": False},
@@ -395,6 +403,9 @@ class TestFilterNetOffline(unittest.TestCase):
         self.assertIn("keyword filtering", probe_tips)
         self.assertIn("QUIC/DoQ", probe_tips)
         self.assertIn("ISP core filtering", probe_tips)
+        self.assertIn("HTTP 302", probe_tips)
+        self.assertIn("TCP/53", probe_tips)
+        self.assertIn("8443/2083/51820", probe_tips)
 
 
 if __name__ == "__main__":

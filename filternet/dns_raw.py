@@ -168,6 +168,7 @@ def run_dns_checks(source_ip=None, bind_iface=None):
         ("udp53_8844_x", "8.8.4.4", 53, "udp", "x.com", 1),
         ("udp53_8844_google", "8.8.4.4", 53, "udp", "google.com", 1),
         ("udp53_8844_mci", "8.8.4.4", 53, "udp", "mci.ir", 1),
+        ("tcp53_1111_x", "1.1.1.1", 53, "tcp", "x.com", 1),
         ("udp53_8844_https_rr", "8.8.4.4", 53, "udp", "cloudflare.com", 65),
         ("udp5353_opendns_x", "208.67.222.222", 5353, "udp", "x.com", 1),
         ("tcp5353_opendns_x", "208.67.222.222", 5353, "tcp", "x.com", 1),

@@ -512,6 +512,8 @@ def run_protocol_checks(source_ip=None, bind_iface=None):
     tasks = {
         "portquiz_443": (probe_tcp_port, (pq_ip, 443, source_ip, 2.5, bind_iface)),
         "portquiz_853": (probe_tcp_port, (pq_ip, 853, source_ip, 2.5, bind_iface)),
+        "portquiz_2083": (probe_tcp_port, (pq_ip, 2083, source_ip, 2.5, bind_iface)),
+        "portquiz_8443": (probe_tcp_port, (pq_ip, 8443, source_ip, 2.5, bind_iface)),
         "portquiz_51820": (probe_tcp_port, (pq_ip, 51820, source_ip, 2.5, bind_iface)),
         "dot_1111": (dot_handshake_probe, ("1.1.1.1", "cloudflare-dns.com", source_ip, 3.0, bind_iface)),
         "dot_adguard": (dot_handshake_probe, ("94.140.14.14", "dns.adguard-dns.com", source_ip, 3.0, bind_iface)),

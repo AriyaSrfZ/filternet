@@ -1,7 +1,7 @@
 import concurrent.futures
 from .net_os import http_fetch_pinned
 
-DEBIAN_POPS = ("146.75.118.132", "151.101.130.132", "151.101.66.132")
+DEBIAN_POPS = ("146.75.118.132", "151.101.18.132", "151.101.130.132", "151.101.66.132")
 SECURITY_POPS = ("151.101.194.132", "151.101.130.132", "146.75.118.132")
 PYPI_POPS = ("151.101.0.223", "151.101.64.223", "151.101.130.132")
 
@@ -27,19 +27,20 @@ def probe_fastly_debian_range(ip, rng="0-20479", source_ip=None, timeout=6.0, bi
     }
 
 
-def probe_fastly_debian_full(ip, path="/debian/dists/stable/Release", source_ip=None, timeout=8.0, bind_iface=None):
+def probe_fastly_debian_full(ip, path="/debian/dists/stable/main/binary-amd64/Packages.xz", source_ip=None, timeout=8.0, bind_iface=None):
     r = http_fetch_pinned(
         ip,
         "deb.debian.org",
         path,
         port=80,
         https=False,
+        headers={"Range": "bytes=0-327679"},
         timeout=timeout,
         source_ip=source_ip,
         bind_iface=bind_iface,
     )
     b = r["bytes"]
-    complete = bool(r["ok"] and r["http_code"] == 200 and b >= 100000)
+    complete = bool(r["ok"] and r["http_code"] in (200, 206) and b >= 300000)
     if complete:
         stage = "ok"
     elif b == 0:
@@ -48,6 +49,8 @@ def probe_fastly_debian_full(ip, path="/debian/dists/stable/Release", source_ip=
         stage = "early_5kb"
     elif b < 120000:
         stage = "mid_41kb"
+    elif b < 300000:
+        stage = "mid_128kb"
     else:
         stage = "partial"
     return {
@@ -77,7 +80,7 @@ def run_fastly_checks(source_ip=None, bind_iface=None):
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
         futs = {k: ex.submit(probe_fastly_debian_range, ip, rng, source_ip, 6.0, bind_iface) for k, ip, rng in range_tasks}
         for k, ip in full_tasks:
-            futs[k] = ex.submit(probe_fastly_debian_full, ip, "/debian/dists/stable/Release", source_ip, 8.0, bind_iface)
+            futs[k] = ex.submit(probe_fastly_debian_full, ip, "/debian/dists/stable/main/binary-amd64/Packages.xz", source_ip, 8.0, bind_iface)
         return {k: fut.result() for k, fut in futs.items()}
 
 

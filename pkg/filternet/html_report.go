@@ -99,6 +99,7 @@ func buildHTMLViewData(rep *Report) htmlViewData {
 	p := rep.Protocols
 	protoRows := []htmlRow{
 		{Key: "PortQuiz TCP (443 / 853 / 51820)", ValA: p.PortQuizIP, ValB: fmt.Sprintf("%.0f / %.0f / %.0f ms", p.PortQuiz443.RTTMs, p.PortQuiz853.RTTMs, p.PortQuiz51820.RTTMs), Status: fmt.Sprintf("%t / %t / %t", p.PortQuiz443.OK, p.PortQuiz853.OK, p.PortQuiz51820.OK), OK: p.PortQuiz443.OK && p.PortQuiz853.OK && p.PortQuiz51820.OK},
+		{Key: "PortQuiz Alt HTTPS (2083 / 8443)", ValA: p.PortQuizIP, ValB: fmt.Sprintf("%.0f / %.0f ms", p.PortQuiz2083.RTTMs, p.PortQuiz8443.RTTMs), Status: boolPairLabel(p.PortQuiz2083.OK, p.PortQuiz8443.OK), OK: p.PortQuiz2083.OK && p.PortQuiz8443.OK},
 		{Key: "DoT TLS 853 (1.1.1.1 / AdGuard)", ValA: "TCP/853", ValB: fmt.Sprintf("%.0f / %.0f ms", p.DoT1111.RTTMs, p.DoTAdGuard.RTTMs), Status: boolPairLabel(p.DoT1111.TLSOK, p.DoTAdGuard.TLSOK), OK: p.DoT1111.TLSOK || p.DoTAdGuard.TLSOK},
 		{Key: "DoQ UDP 853 (AdGuard QUIC)", ValA: "94.140.14.14:853", ValB: fmt.Sprintf("%.0f ms (%d B)", p.DoQAdGuard853.RTTMs, p.DoQAdGuard853.Bytes), Status: passOrBlocked(p.DoQAdGuard853.OK, p.DoQAdGuard853.Err), OK: p.DoQAdGuard853.OK},
 		{Key: "HTTP/3 QUIC UDP 443 (Cloudflare)", ValA: "104.16.132.229:443", ValB: fmt.Sprintf("%.0f ms (%d B)", p.QUICCF443.RTTMs, p.QUICCF443.Bytes), Status: passOrBlocked(p.QUICCF443.OK, p.QUICCF443.Err), OK: p.QUICCF443.OK},
@@ -661,7 +662,7 @@ th {
       </div>
       <div class="metric-big mono" style="color:var(--orange);">{{printf "%.1f" .Report.Speedtest.ForeignTier.MedianMs}} ms</div>
       <div class="muted mono" style="margin-top:4px;">
-        loss={{printf "%.1f" .Report.Speedtest.ForeignTier.LossPct}}% · QUIC={{if .Report.Summary.QUICBlocked}}DROP{{else}}OK{{end}} · RST={{if .Report.Summary.SNIResetConfirmed}}INJECTED{{else}}NO{{end}}
+        loss={{printf "%.1f" .Report.Speedtest.ForeignTier.LossPct}}% · QUIC={{if .Report.Summary.QUICBlocked}}DROP{{else}}OK{{end}} · DPI={{if .Report.Summary.InlineHTTP302Injected}}HTTP302{{else if .Report.Summary.SNIResetConfirmed}}RST{{else}}CLEAN{{end}}
       </div>
     </div>
   </div>
@@ -767,7 +768,7 @@ th {
 
     <div class="card" style="margin-bottom:0;">
       <div class="card-title">
-        <span data-fa="۴. تست کامل دانلود Fastly (قفل 5.5KB و ~41KB)" data-en="4. Fastly Mirror Full-GET Stall Matrix"></span>
+        <span data-fa="۴. تست کامل دانلود Fastly (قفل 5.5KB، 41KB و 128KB)" data-en="4. Fastly Mirror Full-GET Stall Matrix (5.5KB / 41KB / 128KB)"></span>
       </div>
       <div class="tbl-wrap">
         <table>

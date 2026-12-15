@@ -229,6 +229,9 @@ def print_probe_summary(rep, pal=None, redact=False):
     p = view["protocols"]
     print(pal.cyan("\n[2] Encrypted DNS, QUIC/DoQ UDP, Ports, NTP & PMTU"))
     print(f"  portquiz 443 / 853 / 51820 : {p['portquiz_443']['ok']} / {p['portquiz_853']['ok']} / {p['portquiz_51820']['ok']}")
+    pq2083 = p.get("portquiz_2083", {"ok": "n/a"})
+    pq8443 = p.get("portquiz_8443", {"ok": "n/a"})
+    print(f"  portquiz alt 2083 / 8443   : {pq2083.get('ok')} / {pq8443.get('ok')}")
     print(f"  DoT 853 (1.1.1.1 / AdGuard): {p['dot_1111']['tls_ok']} ({p['dot_1111']['err'] or 'OK'}) / {p['dot_adguard']['tls_ok']} ({p['dot_adguard']['err'] or 'OK'})")
     doq_res = p.get("doq_adguard_853", {"ok": False, "err": "skipped"})
     h3_res = p.get("quic_cf_443", {"ok": False, "err": "skipped"})
@@ -307,12 +310,23 @@ def summarize_findings(doc_rep=None, probe_rep=None):
         )
         if hijacked:
             tips.append("Plain DNS is returning fake/filtered IPs (even on port 5353). Use IP-only DoH via: filternet dns-config")
+            t53 = dns.get("tcp53_1111_x")
+            if t53 and classify_dns_verdict(t53).startswith("OK"):
+                tips.append("DNS over TCP/53 (1.1.1.1) returned clean unspoofed replies while UDP/53 was forged.")
         p = probe_rep["protocols"]
         if p["doh_ip_1111"]["ok"] and not p["doh_domain_cf"]["ok"]:
             tips.append("Domain-based encrypted DNS is blocked while bare-IP DoH (1.1.1.1) works cleanly.")
+        if p.get("portquiz_443", {}).get("ok") and (
+            (p.get("portquiz_8443") and not p["portquiz_8443"].get("ok"))
+            or (p.get("portquiz_2083") and not p["portquiz_2083"].get("ok"))
+            or (p.get("portquiz_51820") and not p["portquiz_51820"].get("ok"))
+        ):
+            tips.append("TCP/443 is open while alternate HTTPS/VPN ports (8443/2083/51820) are blocked; run tunnels on TCP/443.")
         if p.get("quic_cf_443") and not p["quic_cf_443"].get("ok") and not p.get("doq_adguard_853", {}).get("ok") and p.get("portquiz_443", {}).get("ok"):
             tips.append("QUIC/DoQ UDP traffic (ports 443 & 853) is dropped while TCP/443 is open; prefer TCP Reality/XHTTP with TLS Fragment over UDP VPN.")
         d = probe_rep["dpi"]
+        if any(isinstance(v, dict) and str(v.get("outcome", "")).startswith("RAW_HTTP_") for v in d.values()):
+            tips.append("DPI middlebox is injecting inline HTTP 302 redirects directly inside TLS/443 streams; use split_2b (tlshello,2-10,1-3) or TCP Reality.")
         if not d["x_normal"]["ok"] and d["x_split_2b"]["ok"]:
             tips.append("Your ISP blocks sites by reading the domain name (SNI), and 2-byte splitting (split_2b) bypasses it.")
         elif not d["x_normal"]["ok"] and (d.get("x_rec_split_2", {}).get("ok") or d.get("x_rec_split_5", {}).get("ok")):

@@ -54,6 +54,8 @@ type ProtocolSuite struct {
 	PortQuizIP      string          `json:"portquiz_ip"`
 	PortQuiz443     PortCheckResult `json:"portquiz_443"`
 	PortQuiz853     PortCheckResult `json:"portquiz_853"`
+	PortQuiz2083    PortCheckResult `json:"portquiz_2083"`
+	PortQuiz8443    PortCheckResult `json:"portquiz_8443"`
 	PortQuiz51820   PortCheckResult `json:"portquiz_51820"`
 	DoT1111         DoTCheckResult  `json:"dot_1111"`
 	DoTAdGuard      DoTCheckResult  `json:"dot_adguard"`
@@ -302,7 +304,7 @@ func RunProtocolChecks(ctx context.Context, pn *ProbeNet) ProtocolSuite {
 	}
 	suite := ProtocolSuite{PortQuizIP: pqIP}
 	var wg sync.WaitGroup
-	wg.Add(12)
+	wg.Add(14)
 
 	go func() {
 		defer wg.Done()
@@ -311,6 +313,14 @@ func RunProtocolChecks(ctx context.Context, pn *ProbeNet) ProtocolSuite {
 	go func() {
 		defer wg.Done()
 		suite.PortQuiz853 = ProbeTCPPort(ctx, pn, pqIP, 853, 2500*time.Millisecond)
+	}()
+	go func() {
+		defer wg.Done()
+		suite.PortQuiz2083 = ProbeTCPPort(ctx, pn, pqIP, 2083, 2500*time.Millisecond)
+	}()
+	go func() {
+		defer wg.Done()
+		suite.PortQuiz8443 = ProbeTCPPort(ctx, pn, pqIP, 8443, 2500*time.Millisecond)
 	}()
 	go func() {
 		defer wg.Done()

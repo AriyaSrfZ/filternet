@@ -14,9 +14,12 @@ type DiagnosisSummary struct {
 	DoTBlocked           bool     `json:"dot_blocked"`
 	QUICBlocked          bool     `json:"quic_blocked"`
 	DomainDoHBlocked     bool     `json:"domain_doh_blocked"`
-	BareIPDoHWorks       bool     `json:"bare_ip_doh_works"`
-	SNIResetConfirmed    bool     `json:"sni_reset_confirmed"`
-	BestEvasionMethod    string   `json:"best_evasion_method"`
+	BareIPDoHWorks         bool     `json:"bare_ip_doh_works"`
+	SNIResetConfirmed      bool     `json:"sni_reset_confirmed"`
+	InlineHTTP302Injected  bool     `json:"inline_http302_injected"`
+	TCP53CleanFallback     bool     `json:"tcp53_clean_fallback"`
+	AltPortsBlocked        bool     `json:"alt_ports_blocked"`
+	BestEvasionMethod      string   `json:"best_evasion_method"`
 	FastlyStalledCount   int      `json:"fastly_stalled_count"`
 	FastlyHealthyPOP     string   `json:"fastly_healthy_pop"`
 	CloudBlockedCount    int      `json:"cloud_blocked_count"`
@@ -55,14 +58,31 @@ func BuildDiagnosisSummary(rep *Report) DiagnosisSummary {
 	sum.QUICBlocked = !p.QUICCF443.OK && !p.DoQAdGuard853.OK && p.PortQuiz443.OK
 	sum.DomainDoHBlocked = !p.DoHDomainCF.OK && !p.DoHDomainGoogle.OK
 	sum.BareIPDoHWorks = p.DoHIP1111.OK
+	if sum.DNSSpoofed {
+		if t53, ok := rep.DNS["tcp53_1111_x"]; ok && strings.HasPrefix(t53.Verdict, "OK") {
+			sum.TCP53CleanFallback = true
+		}
+	}
+	if p.PortQuiz443.OK && (!p.PortQuiz8443.OK || !p.PortQuiz2083.OK || !p.PortQuiz51820.OK) {
+		sum.AltPortsBlocked = true
+	}
 
 	d := rep.DPI
 	if d != nil {
 		if !d["synthetic_hetzner_404"].OK && d["synthetic_hetzner_ctrl"].OK {
 			sum.SNIResetConfirmed = true
 		}
+		for _, dr := range d {
+			if strings.HasPrefix(dr.Outcome, "RAW_HTTP_") {
+				sum.InlineHTTP302Injected = true
+				break
+			}
+		}
 		if !d["x_normal"].OK {
-			if d["x_rec_split_2"].OK || d["x_rec_split_5"].OK {
+			if d["x_split_2b"].OK && !d["x_rec_split_2"].OK && !d["x_rec_split_5"].OK {
+				sum.BestEvasionMethod = "tcp_split_2b"
+				sum.RecommendedFragment = "tlshello,2-10,1-3"
+			} else if d["x_rec_split_2"].OK || d["x_rec_split_5"].OK {
 				sum.BestEvasionMethod = "tls_record_fragment"
 				sum.RecommendedFragment = "tlshello,10-30,1-5"
 			} else if d["x_split_2b"].OK {
@@ -110,6 +130,11 @@ func BuildDiagnosisSummary(rep *Report) DiagnosisSummary {
 	}
 	if sum.SNIResetConfirmed {
 		penalty += 20
+	} else if sum.InlineHTTP302Injected {
+		penalty += 20
+	}
+	if sum.AltPortsBlocked {
+		penalty += 5
 	}
 	if sum.FastlyStalledCount > 0 {
 		penalty += 10
@@ -141,7 +166,7 @@ func BuildDiagnosisSummary(rep *Report) DiagnosisSummary {
 		sum.RootCauseVerdict = "LOCAL_LINK_OR_SIGNAL_WEAK"
 	} else if !st.DomesticTier.OK && st.DomesticTier.Sent > 0 && st.DomesticTier.LossPct >= 40 {
 		sum.RootCauseVerdict = "DOMESTIC_BACKBONE_CONGESTED"
-	} else if sum.DNSSpoofed || sum.SNIResetConfirmed || sum.QUICBlocked || sum.FastlyStalledCount > 0 {
+	} else if sum.DNSSpoofed || sum.SNIResetConfirmed || sum.InlineHTTP302Injected || sum.QUICBlocked || sum.FastlyStalledCount > 0 {
 		sum.RootCauseVerdict = "ISP_CORE_FILTERING_CONFIRMED"
 	} else if st.DownloadRatio >= 3.0 {
 		sum.RootCauseVerdict = "INTERNATIONAL_THROTTLING_SEVERE"
@@ -149,7 +174,7 @@ func BuildDiagnosisSummary(rep *Report) DiagnosisSummary {
 		sum.RootCauseVerdict = "CLEAN_UNFILTERED_CONNECTION"
 	}
 
-	if sum.QUICBlocked || sum.SNIResetConfirmed {
+	if sum.QUICBlocked || sum.SNIResetConfirmed || sum.InlineHTTP302Injected {
 		sum.RecommendedProtocols = []string{"vless-reality-xhttp", "vless-reality-vision", "vless-ws-cdn", "trojan-tls"}
 	}
 
@@ -205,17 +230,29 @@ func BuildDiagnosisSummary(rep *Report) DiagnosisSummary {
 		sum.FindingsEN = append(sum.FindingsEN, "Plaintext DNS (ports 53 & 5353) returned spoofed sinkhole/SafeSearch IPs. Use bare-IP DoH https://1.1.1.1/dns-query.")
 		sum.FindingsFA = append(sum.FindingsFA, "درخواست‌های DNS عادی (پورت‌های 53 و 5353) با آی‌پی جعلی مسموم می‌شوند؛ از DoH مبتنی بر IP خالص (1.1.1.1) استفاده کنید.")
 	}
+	if sum.TCP53CleanFallback {
+		sum.FindingsEN = append(sum.FindingsEN, "DNS over TCP/53 (1.1.1.1) returned clean unspoofed answers while UDP/53 was forged; pair bare-IP DoH with TCP/53 fallback.")
+		sum.FindingsFA = append(sum.FindingsFA, "در حالی که UDP/53 مسموم شده، پرس‌وجوی TCP/53 روی 1.1.1.1 پاسخ واقعی برمی‌گرداند؛ در کنار DoH آی‌پی خالص، TCP/53 نیز سالم است.")
+	}
+	if sum.AltPortsBlocked {
+		sum.FindingsEN = append(sum.FindingsEN, "Standard TCP/443 is open while alternate HTTPS/VPN ports (8443/2083/51820) are blocked; run tunnels on TCP port 443.")
+		sum.FindingsFA = append(sum.FindingsFA, "پورت استاندارد TCP/443 باز است اما پورت‌های جایگزین (8443/2083/51820) مسدود هستند؛ تانل خود را فقط روی پورت TCP 443 تنظیم کنید.")
+	}
 	if sum.QUICBlocked {
 		sum.FindingsEN = append(sum.FindingsEN, "QUIC / DoQ UDP ports (443 & 853) dropped 100% while TCP/443 remained open; prefer TCP Reality (Vision/XHTTP) over UDP/Hysteria2.")
 		sum.FindingsFA = append(sum.FindingsFA, "ترافیک QUIC و DoQ روی UDP (پورت‌های 443 و 853) مسدود است در حالی که TCP/443 باز است؛ پروتکل‌های مبتنی بر TCP Reality ارجحیت دارند.")
 	}
+	if sum.InlineHTTP302Injected {
+		sum.FindingsEN = append(sum.FindingsEN, fmt.Sprintf("Middlebox injected fake HTTP 302 redirects directly inside TLS/443 streams; %s bypasses interception.", sum.BestEvasionMethod))
+		sum.FindingsFA = append(sum.FindingsFA, fmt.Sprintf("سامانه DPI به‌جای ریست ساده، ریدایرکت جعلی HTTP 302 را مستقیماً داخل سوکت TLS پورت 443 تزریق می‌کند؛ روش %s از آن عبور می‌کند.", sum.BestEvasionMethod))
+	}
 	if sum.SNIResetConfirmed {
-		sum.FindingsEN = append(sum.FindingsEN, fmt.Sprintf("Dual-server synthetic 404 trap confirmed mid-path SNI TCP RST injection; %s bypasses interception.", sum.BestEvasionMethod))
-		sum.FindingsFA = append(sum.FindingsFA, fmt.Sprintf("آزمون دو-سروری SNI مصنوعی تزریق RST میان‌راه را تایید کرد؛ روش %s برای دور زدن موثر است.", sum.BestEvasionMethod))
+		sum.FindingsEN = append(sum.FindingsEN, fmt.Sprintf("Dual-server synthetic 404 trap confirmed mid-path SNI interception; %s bypasses interception.", sum.BestEvasionMethod))
+		sum.FindingsFA = append(sum.FindingsFA, fmt.Sprintf("آزمون دو-سروری SNI مصنوعی تزریق میان‌راه را تایید کرد؛ روش %s برای دور زدن موثر است.", sum.BestEvasionMethod))
 	}
 	if sum.FastlyStalledCount > 0 {
-		sum.FindingsEN = append(sum.FindingsEN, fmt.Sprintf("%d Fastly POP(s) stalled mid-download (5.5 KB or ~41 KB full-GET threshold, breaking apt/pip); healthy POP: %s.", sum.FastlyStalledCount, sum.FastlyHealthyPOP))
-		sum.FindingsFA = append(sum.FindingsFA, fmt.Sprintf("%d سرور Fastly روی دانلود کامل (حد 5.5 KB یا ~41 KB) قفل می‌شوند که باعث خطای apt و pip است؛ نود سالم: %s.", sum.FastlyStalledCount, sum.FastlyHealthyPOP))
+		sum.FindingsEN = append(sum.FindingsEN, fmt.Sprintf("%d Fastly POP(s) stalled mid-download (5.5 KB, ~41 KB or 128-256 KB thresholds, breaking apt/pip); healthy POP: %s.", sum.FastlyStalledCount, sum.FastlyHealthyPOP))
+		sum.FindingsFA = append(sum.FindingsFA, fmt.Sprintf("%d سرور Fastly روی دانلود کامل (حد 5.5 KB، ~41 KB یا 128-256 KB) قفل می‌شوند که باعث خطای apt و pip است؛ نود سالم: %s.", sum.FastlyStalledCount, sum.FastlyHealthyPOP))
 	}
 	if sum.CloudBlockedCount > 0 {
 		sum.FindingsEN = append(sum.FindingsEN, fmt.Sprintf("%d of %d cloud providers unreachable directly (e.g. Linode/DO/OVH blackholed); enable CDN fallback when hosting on affected ASNs.", sum.CloudBlockedCount, sum.CloudTotalCount))
