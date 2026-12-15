@@ -328,7 +328,7 @@ def summarize_findings(doc_rep=None, probe_rep=None):
         c = probe_rep.get("cloud") or {}
         if c:
             ok_good = c.get("Hetzner-FSN1", {}).get("ok") or c.get("Vultr-FRA", {}).get("ok")
-            bad_vps = [k for k in ("Linode-FRA", "DO-FRA-Pool", "OVH-Proof") if k in c and not c[k].get("ok")]
+            bad_vps = [k for k in ("Linode-Akamai", "DO-FRA-Spaces", "OVH-Proof") if k in c and not c[k].get("ok")]
             if ok_good and bad_vps:
                 tips.append(f"Cloud routing drops detected ({', '.join(bad_vps)}); Vultr/clean-peered POPs or CDN rescue mode recommended.")
 

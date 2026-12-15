@@ -1,0 +1,445 @@
+package filternet
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"go/parser"
+	"go/token"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestNoCommentsInGoCode(t *testing.T) {
+	root := filepath.Join("..", "..")
+	for _, sub := range []string{"pkg", "cmd"} {
+		dir := filepath.Join(root, sub)
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") {
+				return nil
+			}
+			fset := token.NewFileSet()
+			f, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
+			if err != nil {
+				return err
+			}
+			if len(f.Comments) > 0 {
+				t.Errorf("file %s contains %d Go comments (forbidden)", path, len(f.Comments))
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walking %s: %v", sub, err)
+		}
+	}
+}
+
+func TestMetadataAndBranding(t *testing.T) {
+	if AppName != "FilterNet" {
+		t.Fatalf("unexpected AppName: %s", AppName)
+	}
+	if Brand != "V7lthronyx" {
+		t.Fatalf("unexpected Brand: %s", Brand)
+	}
+	if Author != "Aiden Azad" {
+		t.Fatalf("unexpected Author: %s", Author)
+	}
+	if Version != "2.1.0" {
+		t.Fatalf("unexpected Version: %s", Version)
+	}
+	if RepoURL != "https://github.com/v7lthronyx1/filternet" {
+		t.Fatalf("unexpected RepoURL: %s", RepoURL)
+	}
+}
+
+func TestRedactIP(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"203.0.113.45", "203.0.x.x"},
+		{"127.0.0.1", "127.0.0.1"},
+		{"2001:db8:85a3::8a2e:370:7334", "2001:db8:xxxx::xxxx"},
+		{"not-an-ip", "not-an-ip"},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		got := RedactIP(tc.in)
+		if got != tc.want {
+			t.Errorf("RedactIP(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func buildSyntheticDNSResponse(domain string, qtype uint16, ip4 string, httpsRR bool) []byte {
+	hdr := make([]byte, 12)
+	binary.BigEndian.PutUint16(hdr[0:2], 0x4242)
+	binary.BigEndian.PutUint16(hdr[2:4], 0x8180)
+	binary.BigEndian.PutUint16(hdr[4:6], 1)
+
+	qname := EncodeDNSName(domain)
+	qtail := make([]byte, 4)
+	binary.BigEndian.PutUint16(qtail[0:2], qtype)
+	binary.BigEndian.PutUint16(qtail[2:4], 1)
+
+	var ans []byte
+	var ancount uint16
+	if ip4 != "" {
+		parsed := net.ParseIP(ip4).To4()
+		rr := make([]byte, 16)
+		binary.BigEndian.PutUint16(rr[0:2], 0xC00C)
+		binary.BigEndian.PutUint16(rr[2:4], 1)
+		binary.BigEndian.PutUint16(rr[4:6], 1)
+		binary.BigEndian.PutUint32(rr[6:10], 60)
+		binary.BigEndian.PutUint16(rr[10:12], 4)
+		copy(rr[12:16], parsed)
+		ans = append(ans, rr...)
+		ancount++
+	}
+	if httpsRR {
+		rdata := []byte{0x00, 0x01, 0x00}
+		rr := make([]byte, 12+len(rdata))
+		binary.BigEndian.PutUint16(rr[0:2], 0xC00C)
+		binary.BigEndian.PutUint16(rr[2:4], 65)
+		binary.BigEndian.PutUint16(rr[4:6], 1)
+		binary.BigEndian.PutUint32(rr[6:10], 60)
+		binary.BigEndian.PutUint16(rr[10:12], uint16(len(rdata)))
+		copy(rr[12:], rdata)
+		ans = append(ans, rr...)
+		ancount++
+	}
+	binary.BigEndian.PutUint16(hdr[6:8], ancount)
+
+	out := make([]byte, 0, len(hdr)+len(qname)+len(qtail)+len(ans))
+	out = append(out, hdr...)
+	out = append(out, qname...)
+	out = append(out, qtail...)
+	out = append(out, ans...)
+	return out
+}
+
+func TestDNSWireAndVerdicts(t *testing.T) {
+	qname := EncodeDNSName("x.com")
+	wantName := []byte{1, 'x', 3, 'c', 'o', 'm', 0}
+	if string(qname) != string(wantName) {
+		t.Fatalf("EncodeDNSName mismatch: %x vs %x", qname, wantName)
+	}
+	pkt := BuildDNSQuery("x.com", 65, 0xABCD)
+	if binary.BigEndian.Uint16(pkt[0:2]) != 0xABCD {
+		t.Fatalf("txid mismatch")
+	}
+	if binary.BigEndian.Uint16(pkt[len(pkt)-4:len(pkt)-2]) != 65 {
+		t.Fatalf("qtype mismatch")
+	}
+
+	sink := ParseDNSReply(buildSyntheticDNSResponse("x.com", 1, "10.10.34.36", false))
+	sink.QType = 1
+	if v := ClassifyDNSVerdict(sink); !strings.HasPrefix(v, "SINKHOLE") {
+		t.Fatalf("expected SINKHOLE, got %s", v)
+	}
+
+	ss := ParseDNSReply(buildSyntheticDNSResponse("google.com", 1, "216.239.38.120", false))
+	ss.QType = 1
+	if v := ClassifyDNSVerdict(ss); !strings.HasPrefix(v, "FORCED_SAFESEARCH") {
+		t.Fatalf("expected FORCED_SAFESEARCH, got %s", v)
+	}
+
+	priv := ParseDNSReply(buildSyntheticDNSResponse("example.com", 1, "192.168.1.50", false))
+	priv.QType = 1
+	if v := ClassifyDNSVerdict(priv); !strings.HasPrefix(v, "PRIVATE_HIJACK") {
+		t.Fatalf("expected PRIVATE_HIJACK, got %s", v)
+	}
+
+	okRes := ParseDNSReply(buildSyntheticDNSResponse("x.com", 1, "104.244.42.129", false))
+	okRes.QType = 1
+	if v := ClassifyDNSVerdict(okRes); v != "OK (104.244.42.129)" {
+		t.Fatalf("expected clean OK, got %s", v)
+	}
+
+	stripped := ParseDNSReply(buildSyntheticDNSResponse("cloudflare.com", 65, "", false))
+	stripped.QType = 65
+	if v := ClassifyDNSVerdict(stripped); v != "STRIPPED (HTTPS_RR=0)" {
+		t.Fatalf("expected STRIPPED, got %s", v)
+	}
+
+	withRR := ParseDNSReply(buildSyntheticDNSResponse("cloudflare.com", 65, "", true))
+	withRR.QType = 65
+	if v := ClassifyDNSVerdict(withRR); v != "OK (HTTPS_RR=1)" {
+		t.Fatalf("expected HTTPS_RR=1, got %s", v)
+	}
+}
+
+func TestRFC9001QUICInitialVectors(t *testing.T) {
+	dcid, _ := hex.DecodeString("8394c8f03e515708")
+	salt, _ := hex.DecodeString("38762cf7f55934b34d179ae6a4c80cadccbb7f0a")
+	mac := hmac.New(sha256.New, salt)
+	mac.Write(dcid)
+	initialSecret := mac.Sum(nil)
+	if hex.EncodeToString(initialSecret) != "7db5df06e7a69e432496adedb00851923595221596ae2ae9fb8115c1e9ed0a44" {
+		t.Fatalf("initial_secret mismatch: %x", initialSecret)
+	}
+
+	clientSecret := HKDFExpandLabel(initialSecret, "client in", 32)
+	if hex.EncodeToString(clientSecret) != "c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea" {
+		t.Fatalf("client_secret mismatch: %x", clientSecret)
+	}
+
+	key := HKDFExpandLabel(clientSecret, "quic key", 16)
+	if hex.EncodeToString(key) != "1f369613dd76d5467730efcbe3b1a22d" {
+		t.Fatalf("quic key mismatch: %x", key)
+	}
+
+	iv := HKDFExpandLabel(clientSecret, "quic iv", 12)
+	if hex.EncodeToString(iv) != "fa044b2f42a3fd3b46fb255c" {
+		t.Fatalf("quic iv mismatch: %x", iv)
+	}
+
+	hp := HKDFExpandLabel(clientSecret, "quic hp", 16)
+	if hex.EncodeToString(hp) != "9f50449e04a0e810283a1e9933adedd2" {
+		t.Fatalf("quic hp mismatch: %x", hp)
+	}
+
+	pkt := BuildQUICInitialPacket("www.google.com", "h3")
+	if len(pkt) < 1200 {
+		t.Fatalf("QUIC Initial packet shorter than 1200 bytes: %d", len(pkt))
+	}
+	if binary.BigEndian.Uint32(pkt[1:5]) != 1 {
+		t.Fatalf("QUIC version field mismatch: %x", pkt[1:5])
+	}
+}
+
+func TestTLSClientHelloAndClassifier(t *testing.T) {
+	hs := BuildClientHello("x.com", false, 0, true, nil, nil, false)
+	if len(hs) < 100 || hs[0] != 0x01 || hs[4] != 0x03 || hs[5] != 0x03 {
+		t.Fatalf("unexpected ClientHello header bytes")
+	}
+	if !strings.Contains(string(hs), "x.com") || !strings.Contains(string(hs), "h2") {
+		t.Fatalf("ClientHello missing SNI or ALPN")
+	}
+
+	cases := []struct {
+		raw  []byte
+		want string
+	}{
+		{nil, "EOF_CLOSE"},
+		{[]byte{0x16, 0x03, 0x03, 0x00, 0x05, 0x02}, "TLS_SERVER_HELLO"},
+		{[]byte{0x15, 0x03, 0x03, 0x00, 0x02, 2, 50}, "TLS_ALERT_2_50"},
+		{[]byte("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"), "RAW_HTTP_HTTP/1.1 403 Forbidden"},
+	}
+	for _, tc := range cases {
+		if got := ClassifyTLSBytes(tc.raw); got != tc.want {
+			t.Errorf("ClassifyTLSBytes(%x) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}
+
+func TestOfflineSpeedtestVerdictAndHTMLGeneration(t *testing.T) {
+	blob := make([]byte, 1024*1024)
+	for i := range blob {
+		blob[i] = byte(i & 0xFF)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/__up" && r.Method == http.MethodPost {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(blob)
+	}))
+	defer srv.Close()
+
+	_, portStr, err := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatalf("parse server addr: %v", err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatalf("parse port: %v", err)
+	}
+
+	pn, err := NewProbeNet("", "127.0.0.1", nil, nil)
+	if err != nil {
+		t.Fatalf("NewProbeNet: %v", err)
+	}
+
+	ctx := context.Background()
+	dl := RunMultiStreamDownload(ctx, pn, "DOMESTIC", speedEndpoint{
+		provider: "MockIR",
+		host:     "127.0.0.1",
+		fallback: "127.0.0.1",
+		path:     "/blob",
+		port:     port,
+		useTLS:   false,
+	}, 450*time.Millisecond, false)
+
+	if !dl.OK || dl.BytesDown <= 0 || dl.DownloadMbps <= 0 {
+		t.Fatalf("offline RunMultiStreamDownload failed: %+v", dl)
+	}
+
+	upMbps, upBytes, upOK := MeasureHTTPUpload(ctx, pn, speedEndpoint{
+		provider: "MockUp",
+		host:     "127.0.0.1",
+		fallback: "127.0.0.1",
+		path:     "/__up",
+		port:     port,
+		useTLS:   false,
+	}, "127.0.0.1", 512*1024, 2*time.Second)
+
+	if !upOK || upBytes <= 0 || upMbps <= 0 {
+		t.Fatalf("offline MeasureHTTPUpload failed: ok=%v bytes=%d mbps=%.2f", upOK, upBytes, upMbps)
+	}
+
+	rep := &Report{
+		App:            AppName,
+		Brand:          Brand,
+		Author:         Author,
+		Version:        Version,
+		RepoURL:        RepoURL,
+		ReportID:       "fn-test-001",
+		GeneratedAtUTC: "2026-12-14T10:00:00Z",
+		OS:             "linux",
+		Arch:           "amd64",
+		Interface:      "eth0",
+		SourceIP:       "198.51.x.x",
+		Lang:           "fa",
+		Redacted:       true,
+		DNS: map[string]DNSResult{
+			"isp_x":      {OK: true, Server: "198.51.100.1", Port: 53, Proto: "UDP", Domain: "x.com", QType: 1, Verdict: "SINKHOLE (10.10.34.36)", RTTMs: 14.2},
+			"cf_httpsrr": {OK: true, Server: "1.1.1.1", Port: 53, Proto: "UDP", Domain: "cloudflare.com", QType: 65, Verdict: "STRIPPED (HTTPS_RR=0)", RTTMs: 28.5},
+		},
+		Protocols: ProtocolSuite{
+			PortQuiz443:     PortCheckResult{OK: true, RTTMs: 52.1},
+			DoT1111:         DoTCheckResult{TCP: true, TLSOK: false, Err: "timeout"},
+			DoTAdGuard:      DoTCheckResult{TCP: false, TLSOK: false, Err: "timeout"},
+			QUICCF443:       QUICCheckResult{OK: false, Err: "timeout"},
+			DoQAdGuard853:   QUICCheckResult{OK: false, Err: "timeout"},
+			DoHDomainCF:     DoHCheckResult{OK: false, Err: "timeout"},
+			DoHDomainGoogle: DoHCheckResult{OK: false, Err: "timeout"},
+			DoHIP1111:       DoHCheckResult{OK: true, HTTPCode: 200, RTTMs: 74.0},
+		},
+		DPI: map[string]TLSResult{
+			"synthetic_hetzner_404":  {OK: false, Outcome: "TCP_TIMEOUT"},
+			"synthetic_hetzner_ctrl": {OK: true, Outcome: "TLS_SERVER_HELLO"},
+			"x_normal":               {OK: false, Outcome: "TCP_RST_INJECTED"},
+			"x_rec_split_2":          {OK: true, Outcome: "TLS_SERVER_HELLO", TCPMs: 41.2, TLSMs: 95.3},
+		},
+		Fastly: map[string]FastlyResult{
+			"151.101.130.132_full": {RC: 28, HTTPCode: 200, Bytes: 41000, Mbps: 0.04, Stalled: true, StallStage: "41KB_stall"},
+			"146.75.118.132_full":  {RC: 0, HTTPCode: 200, Bytes: 125000, Mbps: 18.5, Stalled: false, StallStage: "ok"},
+		},
+		Cloud: map[string]TLSResult{
+			"hetzner_443":    {OK: false, Outcome: "TCP_TIMEOUT"},
+			"cloudflare_443": {OK: true, Outcome: "TLS_SERVER_HELLO"},
+		},
+		Speedtest: SpeedtestReport{
+			LocalGateway:    LatencyTier{OK: true, MedianMs: 1.8, JitterMs: 0.4, LossPct: 0.0, Sent: 6, Received: 6},
+			DomesticTier:    LatencyTier{OK: true, MedianMs: 18.4, JitterMs: 1.9, LossPct: 0.0, Sent: 6, Received: 6},
+			ForeignTier:     LatencyTier{OK: true, MedianMs: 112.0, JitterMs: 18.3, LossPct: 16.7, Sent: 6, Received: 5},
+			Domestic:        SpeedtestSide{OK: true, Provider: "IranServer", TargetIP: "185.255.x.x", DownloadMbps: 85.4, UploadMbps: 19.2, UploadSupported: true, TTFBMs: 26.0, SamplesMbps: []float64{62.0, 84.1, 88.9, 85.4}},
+			International:   SpeedtestSide{OK: true, Provider: "Cloudflare", TargetIP: "162.159.x.x", DownloadMbps: 3.1, UploadMbps: 0.8, UploadSupported: true, TTFBMs: 145.0, SamplesMbps: []float64{4.1, 3.0, 2.8, 3.1}},
+			DownloadRatio:   27.55,
+			BandwidthGapPct: 96.37,
+		},
+	}
+
+	rep.Summary = BuildDiagnosisSummary(rep)
+	if !rep.Summary.DNSSpoofed || !rep.Summary.SNIResetConfirmed || rep.Summary.BestEvasionMethod != "tls_record_fragment" {
+		t.Fatalf("unexpected Summary diagnosis: %+v", rep.Summary)
+	}
+	if rep.Summary.HealthScore >= 70 {
+		t.Fatalf("expected degraded HealthScore, got %d", rep.Summary.HealthScore)
+	}
+
+	tmpDir := t.TempDir()
+	for _, lang := range []string{"fa", "en"} {
+		rep.Lang = lang
+		outFile := filepath.Join(tmpDir, "report-"+lang+".html")
+		written, renderErr := RenderHTMLFile(rep, outFile)
+		if renderErr != nil {
+			t.Fatalf("RenderHTMLFile(%s): %v", lang, renderErr)
+		}
+		raw, readErr := os.ReadFile(written)
+		if readErr != nil {
+			t.Fatalf("read rendered html: %v", readErr)
+		}
+		htmlStr := string(raw)
+		for _, needle := range []string{AppName, Brand, Author, "<svg", "85.4", "3.1", "fn-test-001"} {
+			if !strings.Contains(htmlStr, needle) {
+				t.Errorf("HTML (%s) missing %q", lang, needle)
+			}
+		}
+		if strings.Contains(htmlStr, "<!--") || strings.Contains(htmlStr, "/*") {
+			t.Errorf("HTML (%s) contains comment marker", lang)
+		}
+	}
+}
+
+type mockTimeoutErr struct{}
+
+func (mockTimeoutErr) Error() string   { return "i/o timeout" }
+func (mockTimeoutErr) Timeout() bool   { return true }
+func (mockTimeoutErr) Temporary() bool { return true }
+
+func TestErrorCompactionAndRedaction(t *testing.T) {
+	opTimeout := &net.OpError{
+		Op:     "read",
+		Net:    "udp",
+		Source: &net.UDPAddr{IP: net.ParseIP("192.0.2.55"), Port: 48712},
+		Addr:   &net.UDPAddr{IP: net.ParseIP("94.140.14.14"), Port: 853},
+		Err:    mockTimeoutErr{},
+	}
+	if got := CompactNetErr(opTimeout); got != "TIMEOUT" {
+		t.Fatalf("expected TIMEOUT, got %q", got)
+	}
+	opOther := &net.OpError{
+		Op:     "read",
+		Net:    "udp",
+		Source: &net.UDPAddr{IP: net.ParseIP("192.0.2.55"), Port: 48712},
+		Addr:   &net.UDPAddr{IP: net.ParseIP("94.140.14.14"), Port: 853},
+		Err:    errors.New("network is unreachable"),
+	}
+	gotOther := CompactNetErr(opOther)
+	if strings.Contains(gotOther, "192.0.2.55") {
+		t.Fatalf("CompactNetErr leaked local IP: %q", gotOther)
+	}
+	if gotOther != "network is unreachable" {
+		t.Fatalf("unexpected inner error: %q", gotOther)
+	}
+
+	rep := &Report{
+		DNS: map[string]DNSResult{
+			"local_stub_x": {Server: "10.255.255.1", Err: "from 192.0.2.55 failed"},
+			"udp53_1111_x": {Server: "1.1.1.1"},
+		},
+		Protocols: ProtocolSuite{
+			DoQAdGuard853: QUICCheckResult{Err: "dial 192.0.2.55:1234 failed"},
+		},
+	}
+	redactSensitiveReportFields(rep, "192.0.2.55")
+	if rep.DNS["local_stub_x"].Server != "10.255.x.x" {
+		t.Fatalf("expected local_stub_x masked, got %q", rep.DNS["local_stub_x"].Server)
+	}
+	if strings.Contains(rep.DNS["local_stub_x"].Err, "192.0.2.55") || strings.Contains(rep.Protocols.DoQAdGuard853.Err, "192.0.2.55") {
+		t.Fatalf("raw source IP was not scrubbed from errors: %+v %+v", rep.DNS["local_stub_x"], rep.Protocols.DoQAdGuard853)
+	}
+	if rep.DNS["udp53_1111_x"].Server != "1.1.1.1" {
+		t.Fatalf("public probe server should remain untouched: %q", rep.DNS["udp53_1111_x"].Server)
+	}
+}

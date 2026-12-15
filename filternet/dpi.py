@@ -484,7 +484,11 @@ def run_root_cause_checks(source_ip=None, bind_iface=None, gw_ip=None):
         ext_cf = f_ext_cf.result()
         ext_hetz = f_ext_hetz.result()
     ir_ok = ir_tcp.get("ok") or ir_aparat.get("ok")
-    if tier1.get("target") and (tier1.get("loss_pct") is not None and tier1["loss_pct"] >= 20.0):
+    tier1_loss = tier1.get("loss_pct")
+    local_real_loss = tier1.get("target") and tier1_loss is not None and (
+        (20.0 <= tier1_loss < 100.0) or (tier1_loss >= 20.0 and not ir_ok)
+    )
+    if local_real_loss:
         verdict = "ANTENNA_OR_LOCAL_LINK_ISSUE"
     elif not ir_ok or (ir_ping.get("loss_pct") is not None and ir_ping["loss_pct"] >= 30.0):
         verdict = "DOMESTIC_BACKBONE_CONGESTION"
@@ -546,8 +550,8 @@ def run_cloud_checks(source_ip=None, bind_iface=None):
     cloud_targets = [
         ("Hetzner-FSN1", "78.46.170.2", "fsn1-speed.hetzner.com"),
         ("Vultr-FRA", "108.61.210.117", "fra-de-ping.vultr.com"),
-        ("Linode-FRA", "139.162.130.8", "speedtest.frankfurt.linode.com"),
-        ("DO-FRA-Pool", "167.99.240.1", "digitalocean.com"),
+        ("Linode-Akamai", "184.86.103.140", "api.linode.com"),
+        ("DO-FRA-Spaces", "5.101.109.44", "fra1.digitaloceanspaces.com"),
         ("OVH-Proof", "141.95.207.211", "proof.ovh.net"),
         ("Microsoft-150.171.109.71", "150.171.109.71", "microsoft.com"),
     ]

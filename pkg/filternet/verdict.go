@@ -1,0 +1,203 @@
+package filternet
+
+import (
+	"fmt"
+	"strings"
+)
+
+type DiagnosisSummary struct {
+	RootCauseVerdict     string   `json:"root_cause_verdict"`
+	HealthScore          int      `json:"health_score"`
+	CensorshipSeverity   string   `json:"censorship_severity"`
+	DNSSpoofed           bool     `json:"dns_spoofed"`
+	HTTPSRRStripped      bool     `json:"https_rr_stripped"`
+	DoTBlocked           bool     `json:"dot_blocked"`
+	QUICBlocked          bool     `json:"quic_blocked"`
+	DomainDoHBlocked     bool     `json:"domain_doh_blocked"`
+	BareIPDoHWorks       bool     `json:"bare_ip_doh_works"`
+	SNIResetConfirmed    bool     `json:"sni_reset_confirmed"`
+	BestEvasionMethod    string   `json:"best_evasion_method"`
+	FastlyStalledCount   int      `json:"fastly_stalled_count"`
+	FastlyHealthyPOP     string   `json:"fastly_healthy_pop"`
+	CloudBlockedCount    int      `json:"cloud_blocked_count"`
+	CloudTotalCount      int      `json:"cloud_total_count"`
+	RecommendedProtocols []string `json:"recommended_protocols"`
+	RecommendedFragment  string   `json:"recommended_fragment"`
+	RecommendedDNS       string   `json:"recommended_dns"`
+	HeadlineFA           string   `json:"headline_fa"`
+	HeadlineEN           string   `json:"headline_en"`
+	FindingsFA           []string `json:"findings_fa"`
+	FindingsEN           []string `json:"findings_en"`
+}
+
+func BuildDiagnosisSummary(rep *Report) DiagnosisSummary {
+	sum := DiagnosisSummary{
+		HealthScore:          100,
+		CensorshipSeverity:   "LOW",
+		RootCauseVerdict:     "CLEAN_UNFILTERED_CONNECTION",
+		BestEvasionMethod:    "none_needed",
+		RecommendedProtocols: []string{"vless-reality-vision", "hysteria2", "wireguard"},
+		RecommendedFragment:  "none",
+		RecommendedDNS:       "https://1.1.1.1/dns-query",
+	}
+
+	for key, r := range rep.DNS {
+		if strings.HasPrefix(r.Verdict, "SINKHOLE") || strings.HasPrefix(r.Verdict, "FORCED_SAFESEARCH") || strings.HasPrefix(r.Verdict, "PRIVATE_HIJACK") {
+			sum.DNSSpoofed = true
+		}
+		if strings.Contains(key, "https_rr") && strings.Contains(r.Verdict, "STRIPPED") {
+			sum.HTTPSRRStripped = true
+		}
+	}
+
+	p := rep.Protocols
+	sum.DoTBlocked = !p.DoT1111.TLSOK && !p.DoTAdGuard.TLSOK
+	sum.QUICBlocked = !p.QUICCF443.OK && !p.DoQAdGuard853.OK && p.PortQuiz443.OK
+	sum.DomainDoHBlocked = !p.DoHDomainCF.OK && !p.DoHDomainGoogle.OK
+	sum.BareIPDoHWorks = p.DoHIP1111.OK
+
+	d := rep.DPI
+	if d != nil {
+		if !d["synthetic_hetzner_404"].OK && d["synthetic_hetzner_ctrl"].OK {
+			sum.SNIResetConfirmed = true
+		}
+		if !d["x_normal"].OK {
+			if d["x_rec_split_2"].OK || d["x_rec_split_5"].OK {
+				sum.BestEvasionMethod = "tls_record_fragment"
+				sum.RecommendedFragment = "tlshello,10-30,1-5"
+			} else if d["x_split_2b"].OK {
+				sum.BestEvasionMethod = "tcp_split_2b"
+				sum.RecommendedFragment = "tlshello,2-10,1-3"
+			} else {
+				sum.BestEvasionMethod = "reality_xhttp_recommended"
+				sum.RecommendedFragment = "tlshello,10-30,1-5"
+			}
+		}
+	}
+
+	for _, fk := range []string{"151.101.18.132_full", "151.101.130.132_full", "151.101.66.132_full", "146.75.118.132_full"} {
+		if fr, ok := rep.Fastly[fk]; ok {
+			if fr.Stalled {
+				sum.FastlyStalledCount++
+			} else if sum.FastlyHealthyPOP == "" {
+				sum.FastlyHealthyPOP = strings.TrimSuffix(fk, "_full")
+			}
+		}
+	}
+
+	for _, cr := range rep.Cloud {
+		sum.CloudTotalCount++
+		if !cr.OK {
+			sum.CloudBlockedCount++
+		}
+	}
+
+	penalty := 0
+	if sum.DNSSpoofed {
+		penalty += 18
+	}
+	if sum.HTTPSRRStripped {
+		penalty += 7
+	}
+	if sum.DoTBlocked {
+		penalty += 10
+	}
+	if sum.QUICBlocked {
+		penalty += 15
+	}
+	if sum.DomainDoHBlocked {
+		penalty += 10
+	}
+	if sum.SNIResetConfirmed {
+		penalty += 20
+	}
+	if sum.FastlyStalledCount > 0 {
+		penalty += 10
+	}
+	if sum.CloudTotalCount > 0 && sum.CloudBlockedCount > 0 {
+		penalty += 10
+	}
+	if penalty > 92 {
+		penalty = 92
+	}
+	sum.HealthScore = 100 - penalty
+
+	switch {
+	case penalty >= 65:
+		sum.CensorshipSeverity = "EXTREME"
+	case penalty >= 40:
+		sum.CensorshipSeverity = "HIGH"
+	case penalty >= 15:
+		sum.CensorshipSeverity = "MODERATE"
+	default:
+		sum.CensorshipSeverity = "LOW"
+	}
+
+	st := rep.Speedtest
+	localRealLoss := st.LocalGateway.Target != "" &&
+		((st.LocalGateway.LossPct >= 25 && st.LocalGateway.LossPct < 100) ||
+			(st.LocalGateway.LossPct >= 25 && (st.DomesticTier.LossPct >= 15 || !st.DomesticTier.OK)))
+	if localRealLoss {
+		sum.RootCauseVerdict = "LOCAL_LINK_OR_SIGNAL_WEAK"
+	} else if !st.DomesticTier.OK && st.DomesticTier.Sent > 0 && st.DomesticTier.LossPct >= 40 {
+		sum.RootCauseVerdict = "DOMESTIC_BACKBONE_CONGESTED"
+	} else if sum.DNSSpoofed || sum.SNIResetConfirmed || sum.QUICBlocked || sum.FastlyStalledCount > 0 {
+		sum.RootCauseVerdict = "ISP_CORE_FILTERING_CONFIRMED"
+	} else if st.DownloadRatio >= 3.0 {
+		sum.RootCauseVerdict = "INTERNATIONAL_THROTTLING_SEVERE"
+	} else {
+		sum.RootCauseVerdict = "CLEAN_UNFILTERED_CONNECTION"
+	}
+
+	if sum.QUICBlocked || sum.SNIResetConfirmed {
+		sum.RecommendedProtocols = []string{"vless-reality-xhttp", "vless-reality-vision", "vless-ws-cdn", "trojan-tls"}
+	}
+
+	if sum.RootCauseVerdict == "ISP_CORE_FILTERING_CONFIRMED" {
+		sum.HeadlineEN = "Active ISP Core Censorship Confirmed (Not Your Antenna or Modem)"
+		sum.HeadlineFA = "فیلترینگ فعال در هسته اپراتور تایید شد (مشکل از آنتن یا مودم شما نیست)"
+	} else if sum.RootCauseVerdict == "LOCAL_LINK_OR_SIGNAL_WEAK" {
+		sum.HeadlineEN = "Local Wi-Fi / Signal Loss Detected Before ISP Core"
+		sum.HeadlineFA = "افت بسته در ارتباط داخلی بین دستگاه و مودم/آنتن مشاهده شد"
+	} else if sum.RootCauseVerdict == "INTERNATIONAL_THROTTLING_SEVERE" {
+		sum.HeadlineEN = "Domestic Network Fast While International Capacity Is Throttled"
+		sum.HeadlineFA = "شبکه داخلی پرسرعت و سالم است اما پهنای باند بین‌الملل به‌شدت محدود شده"
+	} else {
+		sum.HeadlineEN = "No Heavy DPI or DNS Forgery Detected on Active Path"
+		sum.HeadlineFA = "فیلترینگ سنگین یا مسمومیت DNS در مسیر فعلی مشاهده نشد"
+	}
+
+	if st.Domestic.OK || st.International.OK {
+		sum.FindingsEN = append(sum.FindingsEN, fmt.Sprintf(
+			"Speed Comparison: Domestic IR %s achieved %.2f Mbps (p50 %.1f ms) vs International %s %.2f Mbps (p50 %.1f ms).",
+			st.Domestic.Provider, st.Domestic.DownloadMbps, st.DomesticTier.MedianMs,
+			st.International.Provider, st.International.DownloadMbps, st.ForeignTier.MedianMs,
+		))
+		sum.FindingsFA = append(sum.FindingsFA, fmt.Sprintf(
+			"مقایسه سرعت واقعی: دانلود داخل ایران (%s) برابر %.2f Mbps با پینگ %.1f ms در برابر مسیر بین‌الملل (%s) برابر %.2f Mbps و پینگ %.1f ms.",
+			st.Domestic.Provider, st.Domestic.DownloadMbps, st.DomesticTier.MedianMs,
+			st.International.Provider, st.International.DownloadMbps, st.ForeignTier.MedianMs,
+		))
+	}
+	if sum.DNSSpoofed {
+		sum.FindingsEN = append(sum.FindingsEN, "Plaintext DNS (ports 53 & 5353) returned spoofed sinkhole/SafeSearch IPs. Use bare-IP DoH https://1.1.1.1/dns-query.")
+		sum.FindingsFA = append(sum.FindingsFA, "درخواست‌های DNS عادی (پورت‌های 53 و 5353) با آی‌پی جعلی مسموم می‌شوند؛ از DoH مبتنی بر IP خالص (1.1.1.1) استفاده کنید.")
+	}
+	if sum.QUICBlocked {
+		sum.FindingsEN = append(sum.FindingsEN, "QUIC / DoQ UDP ports (443 & 853) dropped 100% while TCP/443 remained open; prefer TCP Reality (Vision/XHTTP) over UDP/Hysteria2.")
+		sum.FindingsFA = append(sum.FindingsFA, "ترافیک QUIC و DoQ روی UDP (پورت‌های 443 و 853) مسدود است در حالی که TCP/443 باز است؛ پروتکل‌های مبتنی بر TCP Reality ارجحیت دارند.")
+	}
+	if sum.SNIResetConfirmed {
+		sum.FindingsEN = append(sum.FindingsEN, fmt.Sprintf("Dual-server synthetic 404 trap confirmed mid-path SNI TCP RST injection; %s bypasses interception.", sum.BestEvasionMethod))
+		sum.FindingsFA = append(sum.FindingsFA, fmt.Sprintf("آزمون دو-سروری SNI مصنوعی تزریق RST میان‌راه را تایید کرد؛ روش %s برای دور زدن موثر است.", sum.BestEvasionMethod))
+	}
+	if sum.FastlyStalledCount > 0 {
+		sum.FindingsEN = append(sum.FindingsEN, fmt.Sprintf("%d Fastly POP(s) stalled mid-download (5.5 KB or ~41 KB full-GET threshold, breaking apt/pip); healthy POP: %s.", sum.FastlyStalledCount, sum.FastlyHealthyPOP))
+		sum.FindingsFA = append(sum.FindingsFA, fmt.Sprintf("%d سرور Fastly روی دانلود کامل (حد 5.5 KB یا ~41 KB) قفل می‌شوند که باعث خطای apt و pip است؛ نود سالم: %s.", sum.FastlyStalledCount, sum.FastlyHealthyPOP))
+	}
+	if sum.CloudBlockedCount > 0 {
+		sum.FindingsEN = append(sum.FindingsEN, fmt.Sprintf("%d of %d cloud providers unreachable directly (e.g. Linode/DO/OVH blackholed); enable CDN fallback when hosting on affected ASNs.", sum.CloudBlockedCount, sum.CloudTotalCount))
+		sum.FindingsFA = append(sum.FindingsFA, fmt.Sprintf("%d از %d دیتاسنتر ابری مسدود یا دچار تایم‌اوت هستند؛ برای سرورهای آسیب‌دیده حتماً از CDN یا رنج سالم استفاده کنید.", sum.CloudBlockedCount, sum.CloudTotalCount))
+	}
+	return sum
+}

@@ -1,12 +1,12 @@
-# FilterNet v2.0 (فیلترنت)
+# FilterNet v2.1 (فیلترنت)
 
-**Bilingual ISP Censorship Diagnostics, Adaptive Iran VPS Auto-Deployer & Multi-Protocol Config Suite (`11` Protocols, Any User Count, TLS Fragment, QR)**
+**Bilingual ISP Censorship Diagnostics (`Python` + Zero-Dependency `Go` Engine), Domestic vs International Speedtest, HTML Forensic Reports & Adaptive VPN Suite**
 
-**نسخه ۲.۰ ابزار فیلترنت: عیب‌یابی دقیق اینترنت، ممیزی خودکار سرور و استقرار تطبیقی کانفیگ ضدفیلتر برای همه سیستم‌عامل‌ها**
+**نسخه ۲.۱ ابزار فیلترنت: موتور مستقل Go با خروجی گزارش HTML تعاملی (آماده اتصال تک‌تابعی به هسته هیدیفای)، تست سرعت داخلی در برابر بین‌المللی و ممیزی کامل شبکه**
 
 Built by **Aiden Azad** — **[V7lthronyx](https://github.com/v7lthronyx1)**
 
-> **[English Guide](#english)** · **[راهنمای کامل فارسی](#persian)** · **[Beginner Guide (EN)](docs/BEGINNERS_GUIDE_EN.md)** · **[راهنمای ساده فارسی (FA)](docs/BEGINNERS_GUIDE_FA.md)** · **[Cross-Platform Setup](docs/CROSS_PLATFORM_GUIDE.md)** · **[Dedicated Persian Page (README_FA.md)](README_FA.md)**
+> **[English Guide](#english)** · **[راهنمای کامل فارسی](#persian)** · **[Hiddify / Go Core API](docs/HIDDIFY_INTEGRATION.md)** · **[Beginner Guide (EN)](docs/BEGINNERS_GUIDE_EN.md)** · **[راهنمای ساده فارسی (FA)](docs/BEGINNERS_GUIDE_FA.md)** · **[Cross-Platform Setup](docs/CROSS_PLATFORM_GUIDE.md)** · **[Dedicated Persian Page (README_FA.md)](README_FA.md)**
 
 ---
 
@@ -14,21 +14,24 @@ Built by **Aiden Azad** — **[V7lthronyx](https://github.com/v7lthronyx1)**
 
 ## English Guide
 
-### What Is New in FilterNet v2.0.0?
+### What Is New in FilterNet v2.1.0?
 
-1. **Zero-Stress Cross-Platform Interactive Menu (`filternet` / `filternet menu`):**
-   Just run `filternet` on Windows, macOS, Linux, or Android/Termux. Switch live between **English & Persian (`--lang fa|en`)** and mask public IPs (`--redact`) for safe sharing.
-2. **One-Command Installers (No External `pip` Dependencies):**
-   Pure Python `3.9+` standard library implementation of RFC 7748 X25519 keygen, ISO QR matrix rendering, and RFC 9001 QUIC Initial probes — works on every OS without heavy packages.
-3. **One-Command Adaptive Iran VPS Setup (`scripts/vps-setup.sh` / `filternet server deploy`):**
-   Audits your VPS IP & ASN risk against real Dec-2026 Iran filtering telemetry, actively scans 16 clean TLS `1.3` + `h2` SNIs, enables TCP BBR, opens firewall ports, installs engines, and deploys multi-user services.
-4. **All `11` Protocols + Any User Count + Client Anti-DPI Tweaks (`filternet gen`):**
-   - `vless-reality-vision`, `vless-reality-xhttp`, `vless-reality-grpc`, `vless-ws-cdn`, `vless-xhttp-cdn`, `vmess-ws`, `trojan-tls`, `ss2022`, `hysteria2`, `tuic`, `wireguard`
-   - Outputs Share URIs, Base64 subscriptions, **Xray Client JSON (with TLS `fragment` `dialerProxy`, bare-IP DoH `1.1.1.1`, and `geosite:ir` direct routing)**, **Sing-box JSON**, **Clash Meta YAML**, **WireGuard `.conf`**, and scannable **terminal Unicode QR codes**.
-5. **Upgraded Dec-2026 Audit V4-LAN Diagnostics:**
-   Adds **3-Way Root-Cause Attribution** (separating LAN/antenna vs domestic IR vs core ISP filtering), native UDP **DoQ (`853`) & HTTP/3 QUIC (`443`) probes**, `rec_split_5` evasion, and **full-file `Range`-less Fastly stall detection** catching `.130.132` & `.66.132` ~41 KB stalls alongside `.18.132` `5.5 KB`.
+1. **Zero-Dependency Pure-Go Engine (`pkg/filternet`) + Standalone Go CLI (`cmd/filternet-go`):**
+   Pure Go `1.22+` standard library engine (`CGO_ENABLED=0`, zero external dependencies) designed for both standalone diagnostics (`filternet-go -i eth0 -redact -lang fa`) and **single-call embedding inside `hiddify-core` / `sing-box` / Android `VpnService` / Flutter apps** via `filternet.RunToHTML(ctx, opts)` (with `SocketProtector` & `CustomDialContext` tunnel-bypass hooks) — while keeping the independent **FilterNet Python CLI (`v2.1.0`)** 100% standalone. See **[Hiddify / Go Core Integration Guide](docs/HIDDIFY_INTEGRATION.md)**.
+2. **Self-Contained Bilingual Offline HTML Forensic Report (`RenderHTMLBytes` / `RunToHTML`):**
+   Outputs a single offline-ready HTML file with live **`فارسی / English`** toggle, **Print / Save as PDF** styling for `195.cra.ir` regulatory complaints, embedded **vector SVG speed curves**, 3-way fault attribution cards, smart protocol/fragment recommendations, and SHA-256 report digest.
+3. **Domestic (`IR`) vs International (`EXT`) Speedtest (`MeasureTCPBurst` + `RunMultiStreamDownload` + `MeasureHTTPUpload`):**
+   Benchmarks multi-stream throughput, TCP RTT `p50`/`p95`, jitter, and packet loss against clean Iranian endpoints vs international routes simultaneously — proving objectively when international bandwidth collapses while domestic intranet stays fast.
+4. **Zero-Stress Cross-Platform Python Menu & Adaptive Iran VPS Setup (`filternet` / `scripts/vps-setup.sh`):**
+   Full `11`-protocol generator (`vless-reality-vision`, `vless-reality-xhttp`, `vless-reality-grpc`, `vless-ws-cdn`, `vless-xhttp-cdn`, `vmess-ws`, `trojan-tls`, `ss2022`, `hysteria2`, `tuic`, `wireguard`), terminal Unicode QR codes, adaptive VPS auditing, and Dec-2026 `V4-LAN` DPI/Fastly diagnostics (`~41 KB` & `5.5 KB` stalls, `DoQ 853`, `QUIC 443`, `rec_split_5`).
 
 ![FilterNet v2.0 Interactive Menu in Kali Linux](docs/images/01_filternet_overview.png)
+
+### Live Forensic HTML Dashboard & Side-by-Side Filtering Proof (`v2.1.0`)
+
+![Side-by-Side Comparison: Direct Iran MCI Filtering vs Clean Unfiltered Baseline](docs/images/06_filtering_vs_clean_comparison.png)
+
+![Live E2E Verification Terminal: Reality+Fragment Tunnel Bypass Over Raw MCI](docs/images/07_live_e2e_terminal_verification.png)
 
 ### Real Dec-2026 Filtering Findings (`eth0` behind VPN on `AS197207`)
 
@@ -82,19 +85,23 @@ sudo filternet server add-user --users ali,sara                          # Add u
 
 ## راهنمای کامل فارسی
 
-### قابلیت‌های جدید نسخه ۲.۰.۰ فیلترنت
+### قابلیت‌های جدید نسخه ۲.۱.۰ فیلترنت
 
-۱. **منوی تعاملی ساده و دوزبانه (`filternet` / `filternet menu --lang fa`):**
-   بدون حفظ کردن دستورها، روی **ویندوز، مک، لینوکس و اندروید (Termux)** کافی است `filternet` را اجرا کنید. قابلیت مخفی‌سازی IP (`--redact`) برای اشتراک‌گذاری امن خروجی هم اضافه شده است.
-۲. **نصب تک‌دستوری روی تمام سیستم‌عامل‌ها (بدون پیش‌نیاز خارجی):**
-   کل تولید کلید `X25519`، رندر QR کد در ترمینال و پکت تست `QUIC/DoQ` با پایتون خالص استاندارد نوشته شده است.
-۳. **ممیزی و راه‌اندازی تک‌دستوری سرور VPS تطبیقی با فیلترینگ ایران (`scripts/vps-setup.sh`):**
-   آی‌پی و دیتاسنتر سرور را بر اساس ریسک مسدودی در ایران بررسی می‌کند، بهترین SNI تمیز TLS `1.3` (`h2`) را پیدا می‌کند، `BBR` و فایروال را تنظیم و سرویس‌ها را با چند کلیک مستقر می‌کند.
-۴. **تولید کانفیگ برای `۱۱` پروتکل به هر تعداد کاربر دلخواه (`filternet gen`):**
-   - `vless-reality-vision` · `vless-reality-xhttp` · `vless-reality-grpc` · `vless-ws-cdn` · `vless-xhttp-cdn` · `vmess-ws` · `trojan-tls` · `ss2022` · `hysteria2` · `tuic` · `wireguard`
-   - خروجی کامل لینک‌ها + اشتراک Base64 + **کانفیگ کلاینت Xray با TLS Fragment و DoH خالص `1.1.1.1` و دور زدن دامنه‌های `.ir`** + **Sing-box** + **Clash Meta** + **WireGuard** + **QR کد قابل اسکن مستقیم با دوربین گوشی**!
-۵. **ارتقای تست‌های جرم‌شناسی مطابق موج فیلترینگ آذر ۱۴۰۵ (Dec 2026 Audit V4-LAN):**
-   تفکیک سه‌مسیره مشکل آنتن/مودم از فیلترینگ هسته، تست مستقیم `DoQ 853` و `QUIC 443`، تست `rec_split_5`، و **تشخیص کامل قفل جدید ~۴۱ کیلوبایت روی سرورهای `151.101.130.132` و `151.101.66.132` Fastly**.
+۱. **موتور خالص Go بدون هیچ وابستگی خارجی (`pkg/filternet`) + ابزار مستقل خط فرمان (`cmd/filternet-go`):**
+   طراحی‌شده با کتابخانه استاندارد Go `1.22+` (`CGO_ENABLED=0` برای لینوکس، اندروید، macOS، iOS و ویندوز) که با یک فراخوانی تابع `filternet.RunToHTML(ctx, opts)` مستقیم داخل هسته‌هایی مثل **`hiddify-core` / `sing-box`** اجرا می‌شود و از هوک‌های `SocketProtector` و `CustomDialContext` برای دور زدن تانل و تست مسیر واقعی اپراتور پشتیبانی می‌کند؛ در عین حال نسخه مستقل پایتون (`filternet v2.1.0`) کاملاً پایدار و مستقل باقی مانده است. راهنمای کامل: **[راهنمای اتصال به Hiddify / Go Core](docs/HIDDIFY_INTEGRATION.md)**.
+۲. **گزارش HTML جرم‌شناسی کاملاً آفلاین و دوزبانه (`RunToHTML`):**
+   خروجی یک فایل `.html` مستقل با دکمه تغییر زنده **`فارسی / English`**، استایل آماده چاپ و **PDF برای شکایت سامانه ۱۹۵**، نمودار برداری `SVG` سرعت داخلی در برابر بین‌المللی، تفکیک سه‌مسیره خطا، پیشنهاد پروتکل و فرگمنت و امضای `SHA-256`.
+۳. **تست سرعت مقایسه داخل کشور (`IR`) در برابر خارج از کشور (`EXT`):**
+   سنجش همزمان دانلود چندجریانه، آپلود، پینگ `p50`/`p95`، جیتر و Packet Loss روی سرورهای تمیز داخلی در مقایسه با مسیر بین‌المللی جهت اثبات علمی اختلال عمدی بین‌الملل.
+۴. **منوی دوزبانه پایتون، استقرار تک‌دستوری VPS و تست‌های آذر ۱۴۰۵:**
+   تولید `۱۱` پروتکل به هر تعداد کاربر + Xray Fragment + Sing-box + Clash + QR کد مستقیم در ترمینال + تشخیص قفل `~41 KB` و `5.5 KB` Fastly، `DoQ 853` و `HTTP/3 QUIC`.
+
+**اجرای مستقیم ابزار Go (تست کامل + تولید گزارش HTML):**
+```bash
+go run ./cmd/filternet-go -i eth0 -redact -lang fa -o filternet-report.html
+```
+
+![پیش‌نمایش گزارش HTML جرم‌شناسی و مقایسه فیلترینگ در برابر مسیر تمیز](docs/images/06_filtering_vs_clean_comparison.png)
 
 ### نصب و اجرای فوری
 
@@ -119,6 +126,7 @@ curl -fsSL https://raw.githubusercontent.com/v7lthronyx1/filternet/main/scripts/
 
 ## Docs & Companion Forensics
 
+- [Hiddify / Go Core Integration Guide (`pkg/filternet` & `RunToHTML`)](docs/HIDDIFY_INTEGRATION.md)
 - [Beginner Guide — No Tech Skills Needed (EN)](docs/BEGINNERS_GUIDE_EN.md) · [راهنمای ساده فارسی (FA)](docs/BEGINNERS_GUIDE_FA.md)
 - [Cross-Platform Setup Guide (Windows, macOS, Linux, Android/Termux)](docs/CROSS_PLATFORM_GUIDE.md)
 - [MCI (`AS197207`) Multi-Session Forensic Findings (V1–V4 Dec 2026)](docs/MCI_FORENSIC_FINDINGS.md)

@@ -103,6 +103,10 @@ def install_engine_binary(engine, dry_run=False):
         with zipfile.ZipFile(io.BytesIO(raw)) as zf:
             with zf.open("xray") as src, dest.open("wb") as dst:
                 dst.write(src.read())
+            for asset in ("geoip.dat", "geosite.dat"):
+                if asset in zf.namelist():
+                    with zf.open(asset) as src, (dest.parent / asset).open("wb") as dst:
+                        dst.write(src.read())
         os.chmod(dest, 0o755)
         return {"engine": "xray", "ok": True, "path": str(dest)}
     if engine == "hysteria2":

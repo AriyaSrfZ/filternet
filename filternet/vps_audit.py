@@ -1,4 +1,5 @@
 import concurrent.futures
+import errno
 import json
 import os
 import platform
@@ -235,6 +236,23 @@ def detect_system_capabilities():
     }
 
 
+def _is_proc_port_listening(proto_file, port):
+    hex_port = f":{port:04X}"
+    try:
+        with open(proto_file, "r", encoding="utf-8") as f:
+            lines = f.read().splitlines()[1:]
+        for line in lines:
+            cols = line.split()
+            if len(cols) >= 4 and cols[1].endswith(hex_port):
+                if proto_file.endswith("tcp") and cols[3] == "0A":
+                    return True
+                if proto_file.endswith("udp"):
+                    return True
+    except OSError:
+        pass
+    return False
+
+
 def check_local_ports(ports=(443, 8443, 2053, 2083, 2087, 2096, 51820)):
     status = {}
     for p in ports:
@@ -245,8 +263,23 @@ def check_local_ports(ports=(443, 8443, 2053, 2083, 2087, 2096, 51820)):
         try:
             s1 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             s1.bind(("0.0.0.0", p))
-        except OSError:
-            tcp_free = False
+        except OSError as e:
+            if e.errno in (errno.EACCES, errno.EPERM):
+                chk = None
+                try:
+                    chk = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    chk.settimeout(0.35)
+                    tcp_free = (chk.connect_ex(("127.0.0.1", p)) != 0) and (not _is_proc_port_listening("/proc/net/tcp", p))
+                except OSError:
+                    tcp_free = not _is_proc_port_listening("/proc/net/tcp", p)
+                finally:
+                    if chk:
+                        try:
+                            chk.close()
+                        except Exception:
+                            pass
+            else:
+                tcp_free = False
         finally:
             if s1:
                 try:
@@ -256,8 +289,11 @@ def check_local_ports(ports=(443, 8443, 2053, 2083, 2087, 2096, 51820)):
         try:
             s2 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             s2.bind(("0.0.0.0", p))
-        except OSError:
-            udp_free = False
+        except OSError as e:
+            if e.errno in (errno.EACCES, errno.EPERM):
+                udp_free = not _is_proc_port_listening("/proc/net/udp", p)
+            else:
+                udp_free = False
         finally:
             if s2:
                 try:

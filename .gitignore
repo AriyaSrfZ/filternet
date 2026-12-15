@@ -18,4 +18,7 @@ dist/
 .venv/
 .DS_Store
 social_package/
+/filternet-go
+/filternet-go.exe
+filternet-report*.html
 

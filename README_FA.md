@@ -1,13 +1,19 @@
-# FilterNet v2.0 (فیلترنت)
+# FilterNet v2.1 (فیلترنت)
 
-**تشخیص سانسور، ممیزی خودکار سرور VPS و تولید کانفیگ ضدفیلتر (`۱۱` پروتکل، تعداد کاربر دلخواه، فرگمنت و QR کد) روی ویندوز، مک، لینوکس و اندروید — ساخته‌شده توسط Aiden Azad ([V7lthronyx](https://github.com/v7lthronyx1))**
+**موتور خالص Go با گزارش HTML تعاملی (آماده اتصال تک‌تابعی به هسته هیدیفای)، تست سرعت داخلی در برابر بین‌المللی، ممیزی خودکار سرور VPS و تولید کانفیگ (`۱۱` پروتکل، فرگمنت و QR کد) — ساخته‌شده توسط Aiden Azad ([V7lthronyx](https://github.com/v7lthronyx1))**
 
-> **[English README (README.md)](README.md)** · **[راهنمای ساده قدم‌به‌قدم فارسی](docs/BEGINNERS_GUIDE_FA.md)** · **[راهنمای ویندوز/مک/لینوکس/اندروید](docs/CROSS_PLATFORM_GUIDE.md)** · **[گزارش فنی آذر ۱۴۰۵ (AS197207)](docs/MCI_FORENSIC_FINDINGS.md)**
+> **[English README (README.md)](README.md)** · **[راهنمای اتصال به Hiddify / Go Core](docs/HIDDIFY_INTEGRATION.md)** · **[راهنمای ساده قدم‌به‌قدم فارسی](docs/BEGINNERS_GUIDE_FA.md)** · **[راهنمای ویندوز/مک/لینوکس/اندروید](docs/CROSS_PLATFORM_GUIDE.md)** · **[گزارش فنی آذر ۱۴۰۵ (AS197207)](docs/MCI_FORENSIC_FINDINGS.md)**
 
 ---
 
-## چه چیزهایی در نسخه ۲.۰ اضافه شده است؟
+## چه چیزهایی در نسخه ۲.۱ اضافه شده است؟
 
+- **موتور مستقل Pure Go بدون هیچ پکیج خارجی (`pkg/filternet`) + ابزار مستقل `cmd/filternet-go`:**
+  آماده اجرا با یک فراخوانی تابع `filternet.RunToHTML(ctx, opts)` در هسته **`hiddify-core` / `sing-box` / اندروید / iOS / دسکتاپ** همراه با هوک‌های `SocketProtector` و `CustomDialContext` (بدون تغییر یا وابستگی به ابزار مستقل پایتون). ببینید: **[راهنمای اتصال هیدیفای (HIDDIFY_INTEGRATION.md)](docs/HIDDIFY_INTEGRATION.md)**.
+- **گزارش کاملاً آفلاین و دوزبانه HTML (`RunToHTML`):**
+  دارای کلید تغییر زنده `فارسی / English`، خروجی آماده چاپ و PDF برای شکایت `195.cra.ir`، نمودار برداری `SVG` سرعت، تفکیک خطای آنتن/داخلی/فیلترینگ و امضای `SHA-256`.
+- **تست سرعت داخل کشور (`IR`) در برابر خارج از کشور (`EXT`):**
+  مقایسه دقیق دانلود و آپلود چندجریانه، پینگ `p50`/`p95`، جیتر و Packet Loss بین سرورهای داخلی و بین‌المللی.
 - **منوی تعاملی دوزبانه (`filternet menu --lang fa`)** بدون نیاز به حفظ کردن دستورات ترمینال، با پشتیبانی مخفی‌سازی خودکار IP (`--redact`).
 - **نصب یک‌دستوری** برای **Windows**، **macOS**، **Linux** و **Android (Termux)** بدون نیاز به هیچ پکیج اضافی (`Python 3.9+` خالص).
 - **اسکریپت نصب یک‌خطی روی VPS لینوکس (`scripts/vps-setup.sh`)** که دیتاسنتر را از نظر بلک‌هول در ایران می‌سنجد، SNI تمیز `TLS 1.3 + h2` انتخاب می‌کند، `BBR` و فایروال را ست می‌کند و هر تعداد کاربر بخواهید تحویل می‌دهد.
@@ -17,6 +23,12 @@
   تفکیک آنتن/مودم از فیلترینگ هسته، تست `DoQ 853` و `HTTP/3 QUIC 443`، تست `rec_split_5` و کشف قفل جدید **`~41 KB`** در سرورهای `151.101.130.132` و `151.101.66.132` Fastly.
 
 ![منوی تعاملی فیلترنت ۲ در محیط واقعی کالی لینوکس](docs/images/01_filternet_overview.png)
+
+## مقایسه زنده مسیر مستقیم ایران در برابر مسیر بدون فیلتر + تست E2E
+
+![مقایسه واقعی گزارش HTML روی همراه اول بدون وی‌پی‌ان در برابر سرور تمیز](docs/images/06_filtering_vs_clean_comparison.png)
+
+![خروجی واقعی تست E2E از پشت وی‌پی‌ان روی همراه اول و عبور موفق Reality + Fragment](docs/images/07_live_e2e_terminal_verification.png)
 
 ---
 
@@ -76,6 +88,7 @@ sudo filternet server list                                               # مش�
 
 ## مستندات تکمیلی و لایسنس
 
+- [راهنمای اتصال به Hiddify / Go Core (`pkg/filternet`)](docs/HIDDIFY_INTEGRATION.md)
 - [راهنمای ساده قدم‌به‌قدم فارسی](docs/BEGINNERS_GUIDE_FA.md) · [Plain-Language Guide (EN)](docs/BEGINNERS_GUIDE_EN.md)
 - [راهنمای جامع سیستم‌عامل‌ها (Windows, macOS, Linux, Android/Termux)](docs/CROSS_PLATFORM_GUIDE.md)
 - [گزارش فنی و آماری چهارمرحله‌ای همراه اول (`AS197207`) تا آذر ۱۴۰۵](docs/MCI_FORENSIC_FINDINGS.md)
