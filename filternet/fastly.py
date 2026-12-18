@@ -1,7 +1,14 @@
 import concurrent.futures
 from .net_os import http_fetch_pinned
 
-DEBIAN_POPS = ("146.75.118.132", "151.101.18.132", "151.101.130.132", "151.101.66.132")
+DEBIAN_POPS = (
+    "146.75.118.132",
+    "151.101.18.132",
+    "151.101.130.132",
+    "151.101.66.132",
+    "151.101.2.132",
+    "151.101.194.132",
+)
 SECURITY_POPS = ("151.101.194.132", "151.101.130.132", "146.75.118.132")
 PYPI_POPS = ("151.101.0.223", "151.101.64.223", "151.101.130.132")
 
@@ -34,13 +41,13 @@ def probe_fastly_debian_full(ip, path="/debian/dists/stable/main/binary-amd64/Pa
         path,
         port=80,
         https=False,
-        headers={"Range": "bytes=0-327679"},
+        headers={"Range": "bytes=0-524287"},
         timeout=timeout,
         source_ip=source_ip,
         bind_iface=bind_iface,
     )
     b = r["bytes"]
-    complete = bool(r["ok"] and r["http_code"] in (200, 206) and b >= 300000)
+    complete = bool(r["ok"] and r["http_code"] in (200, 206) and b >= 480000)
     if complete:
         stage = "ok"
     elif b == 0:
@@ -49,8 +56,10 @@ def probe_fastly_debian_full(ip, path="/debian/dists/stable/main/binary-amd64/Pa
         stage = "early_5kb"
     elif b < 120000:
         stage = "mid_41kb"
-    elif b < 300000:
+    elif b < 262144:
         stage = "mid_128kb"
+    elif b < 480000:
+        stage = "mid_256kb"
     else:
         stage = "partial"
     return {
@@ -76,8 +85,10 @@ def run_fastly_checks(source_ip=None, bind_iface=None):
         ("151.101.130.132_full", "151.101.130.132"),
         ("151.101.66.132_full", "151.101.66.132"),
         ("146.75.118.132_full", "146.75.118.132"),
+        ("151.101.2.132_full", "151.101.2.132"),
+        ("151.101.194.132_full", "151.101.194.132"),
     ]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
         futs = {k: ex.submit(probe_fastly_debian_range, ip, rng, source_ip, 6.0, bind_iface) for k, ip, rng in range_tasks}
         for k, ip in full_tasks:
             futs[k] = ex.submit(probe_fastly_debian_full, ip, "/debian/dists/stable/main/binary-amd64/Packages.xz", source_ip, 8.0, bind_iface)

@@ -54,7 +54,7 @@ class TestFilterNetOffline(unittest.TestCase):
         self.assertEqual(APP_NAME, "FilterNet")
         self.assertEqual(BRAND, "V7lthronyx")
         self.assertEqual(AUTHOR, "Aiden Azad")
-        self.assertEqual(__version__, "2.3.0")
+        self.assertEqual(__version__, "2.4.0")
         self.assertIn("v7lthronyx1/filternet", REPO_URL)
 
     def test_no_comments_in_code_or_configs(self):
@@ -406,6 +406,27 @@ class TestFilterNetOffline(unittest.TestCase):
         self.assertIn("HTTP 302", probe_tips)
         self.assertIn("TCP/53", probe_tips)
         self.assertIn("8443/2083/51820", probe_tips)
+
+        v6_collapse = {
+            "udp53_8844_probe": {"ok": True, "ips": ["10.10.34.36"]},
+            "doh_ip_1111": {"ok": False},
+            "doh_ip_9999": {"ok": True},
+            "doh_ip_8888": {"ok": True},
+            "doh_domain_cf": {"ok": False},
+            "fastly": {
+                "151.101.18.132_full": {"bytes": 0, "stalled": True},
+                "151.101.130.132_full": {"bytes": 0, "stalled": True},
+                "151.101.66.132_full": {"bytes": 6337, "stalled": True},
+                "146.75.118.132_full": {"bytes": 245618, "stalled": True},
+                "151.101.2.132_full": {"bytes": 111039, "stalled": True},
+                "151.101.194.132_full": {"bytes": 321457, "stalled": True},
+            },
+            "pmtu_1500_ok": True,
+        }
+        v6_tips = " ".join(summarize_findings(doc_rep=v6_collapse))
+        self.assertIn("All 6 tested Fastly POPs stalled", v6_tips)
+        self.assertIn("9.9.9.9", v6_tips)
+        self.assertNotIn("healthy POP: .", v6_tips)
 
 
 if __name__ == "__main__":

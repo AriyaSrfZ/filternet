@@ -1,12 +1,16 @@
+import base64
 import concurrent.futures
 import hashlib
 import hmac
 import json
 import os
+import shutil
 import socket
 import ssl
 import struct
+import subprocess
 import time
+from .dns_raw import build_dns_query, parse_dns_reply
 from .net_os import bind_socket, detect_default_gateway, http_fetch_pinned, ping_burst_stats, pmtu_check
 
 
@@ -252,10 +256,11 @@ def dot_handshake_probe(ip, sni, source_ip=None, timeout=3.0, bind_iface=None):
 
 
 def doh_probe(ip, host_hdr, source_ip=None, timeout=4.0, bind_iface=None):
+    path = "/resolve?name=example.com&type=A" if (host_hdr == "dns.google" or ip == "8.8.8.8") else "/dns-query?name=example.com&type=A"
     r = http_fetch_pinned(
         ip,
         host_hdr,
-        "/dns-query?name=example.com&type=A",
+        path,
         port=443,
         https=True,
         headers={"Accept": "application/dns-json"},
@@ -264,6 +269,53 @@ def doh_probe(ip, host_hdr, source_ip=None, timeout=4.0, bind_iface=None):
         bind_iface=bind_iface,
     )
     return {"ok": r["http_code"] == 200, "http_code": str(r["http_code"]) if r["http_code"] else None, "err": r["err"]}
+
+
+def doh_wire_probe(ip, source_ip=None, timeout=4.0, bind_iface=None, use_curl_h2=False):
+    wire = build_dns_query("x.com", rtype_code=1, txid=0x1234)
+    enc = base64.urlsafe_b64encode(wire).rstrip(b"=").decode("ascii")
+    if use_curl_h2:
+        curl_bin = shutil.which("curl")
+        if not curl_bin:
+            return {"ok": False, "http_code": None, "err": "HTTP2_CURL_MISSING"}
+        cmd = [
+            curl_bin,
+            "-sS",
+            "--http2",
+            "--max-time",
+            str(max(1, int(timeout))),
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{http_code}",
+            "-H",
+            "Accept: application/dns-message",
+            f"https://{ip}/dns-query?dns={enc}",
+        ]
+        if bind_iface:
+            cmd.extend(["--interface", bind_iface])
+        elif source_ip:
+            cmd.extend(["--interface", source_ip])
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 2.0)
+            code = proc.stdout.strip()
+            ok = proc.returncode == 0 and code == "200"
+            return {"ok": ok, "http_code": code if code and code != "000" else None, "err": None if ok else (proc.stderr.strip()[:80] or f"rc={proc.returncode}")}
+        except Exception as e:
+            return {"ok": False, "http_code": None, "err": f"{type(e).__name__}: {e}"}
+    r = http_fetch_pinned(
+        ip,
+        ip,
+        f"/dns-query?dns={enc}",
+        port=443,
+        https=True,
+        headers={"Accept": "application/dns-message"},
+        timeout=timeout,
+        source_ip=source_ip,
+        bind_iface=bind_iface,
+    )
+    ok = r["http_code"] == 200 and r["bytes"] >= 12
+    return {"ok": ok, "http_code": str(r["http_code"]) if r["http_code"] else None, "err": r["err"]}
 
 
 def ntp_probe(ip, source_ip=None, bind_iface=None):
@@ -283,6 +335,28 @@ def ntp_probe(ip, source_ip=None, bind_iface=None):
 
 
 def resolve_portquiz_ip(source_ip=None, bind_iface=None):
+    wire = build_dns_query("portquiz.net", rtype_code=1, txid=0x2468)
+    enc = base64.urlsafe_b64encode(wire).rstrip(b"=").decode("ascii")
+    for ip in ("1.1.1.1", "8.8.8.8", "94.140.14.14"):
+        r = http_fetch_pinned(
+            ip,
+            ip,
+            f"/dns-query?dns={enc}",
+            port=443,
+            https=True,
+            headers={"Accept": "application/dns-message"},
+            timeout=2.0,
+            source_ip=source_ip,
+            bind_iface=bind_iface,
+        )
+        if r.get("http_code") == 200 and r.get("body"):
+            parsed = parse_dns_reply(r["body"] if isinstance(r["body"], (bytes, bytearray)) else r["body"].encode("latin1"))
+            for cand in parsed.get("ips", []):
+                try:
+                    socket.inet_aton(cand)
+                    return cand
+                except OSError:
+                    pass
     r = http_fetch_pinned(
         "1.1.1.1",
         "1.1.1.1",
@@ -507,27 +581,38 @@ def run_root_cause_checks(source_ip=None, bind_iface=None, gw_ip=None):
     }
 
 
+def _probe_portquiz_seq(pq_ip, ports, source_ip=None, timeout=2.5, bind_iface=None):
+    out = {}
+    for port in ports:
+        out[f"portquiz_{port}"] = probe_tcp_port(pq_ip, port, source_ip, timeout, bind_iface)
+    return out
+
+
 def run_protocol_checks(source_ip=None, bind_iface=None):
     pq_ip = resolve_portquiz_ip(source_ip=source_ip, bind_iface=bind_iface)
     tasks = {
-        "portquiz_443": (probe_tcp_port, (pq_ip, 443, source_ip, 2.5, bind_iface)),
-        "portquiz_853": (probe_tcp_port, (pq_ip, 853, source_ip, 2.5, bind_iface)),
-        "portquiz_2083": (probe_tcp_port, (pq_ip, 2083, source_ip, 2.5, bind_iface)),
-        "portquiz_8443": (probe_tcp_port, (pq_ip, 8443, source_ip, 2.5, bind_iface)),
-        "portquiz_51820": (probe_tcp_port, (pq_ip, 51820, source_ip, 2.5, bind_iface)),
         "dot_1111": (dot_handshake_probe, ("1.1.1.1", "cloudflare-dns.com", source_ip, 3.0, bind_iface)),
         "dot_adguard": (dot_handshake_probe, ("94.140.14.14", "dns.adguard-dns.com", source_ip, 3.0, bind_iface)),
         "doq_adguard_853": (quic_udp_probe, ("94.140.14.14", "dns.adguard-dns.com", b"doq", 853, source_ip, 2.5, bind_iface)),
         "quic_cf_443": (quic_udp_probe, ("104.16.132.229", "cloudflare.com", b"h3", 443, source_ip, 2.5, bind_iface)),
         "doh_ip_1111": (doh_probe, ("1.1.1.1", "1.1.1.1", source_ip, 4.0, bind_iface)),
+        "doh_ip_1111_h2": (doh_wire_probe, ("1.1.1.1", source_ip, 4.0, bind_iface, True)),
+        "doh_ip_8888": (doh_wire_probe, ("8.8.8.8", source_ip, 4.0, bind_iface, False)),
+        "doh_ip_9999": (doh_wire_probe, ("9.9.9.9", source_ip, 4.0, bind_iface, True)),
+        "doh_ip_adguard": (doh_wire_probe, ("94.140.14.14", source_ip, 4.0, bind_iface, False)),
         "doh_domain_cf": (doh_probe, ("104.16.248.249", "cloudflare-dns.com", source_ip, 4.0, bind_iface)),
+        "doh_domain_google": (doh_probe, ("8.8.8.8", "dns.google", source_ip, 4.0, bind_iface)),
         "ntp_google": (ntp_probe, ("216.239.35.4", source_ip, bind_iface)),
         "ntp_cloudflare": (ntp_probe, ("162.159.200.1", source_ip, bind_iface)),
         "pmtu_1500_ok": (pmtu_check, ("1.1.1.1", 1472, source_ip, bind_iface)),
     }
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+        f_pq = ex.submit(_probe_portquiz_seq, pq_ip, (443, 853, 2083, 8443, 51820), source_ip, 2.5, bind_iface)
         futs = {k: ex.submit(fn, *args) for k, (fn, args) in tasks.items()}
-        return {k: fut.result() for k, fut in futs.items()}
+        out = f_pq.result()
+        for k, fut in futs.items():
+            out[k] = fut.result()
+        return out
 
 
 def run_dpi_checks(source_ip=None, bind_iface=None):

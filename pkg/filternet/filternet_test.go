@@ -100,7 +100,7 @@ func TestMetadataAndBranding(t *testing.T) {
 	if Author != "Aiden Azad" {
 		t.Fatalf("unexpected Author: %s", Author)
 	}
-	if Version != "2.3.0" {
+	if Version != "2.4.0" {
 		t.Fatalf("unexpected Version: %s", Version)
 	}
 	if RepoURL != "https://github.com/v7lthronyx1/filternet" {
@@ -418,6 +418,48 @@ func TestOfflineSpeedtestVerdictAndHTMLGeneration(t *testing.T) {
 	split2bSum := BuildDiagnosisSummary(split2bRep)
 	if !split2bSum.InlineHTTP302Injected || split2bSum.BestEvasionMethod != "tcp_split_2b" || split2bSum.RecommendedFragment != "tlshello,2-10,1-3" {
 		t.Fatalf("expected tcp_split_2b evasion priority, got %+v", split2bSum)
+	}
+
+	mciV6Rep := &Report{
+		DNS: map[string]DNSResult{
+			"udp53_8844_x": {OK: true, Verdict: "SINKHOLE (10.10.34.36)"},
+		},
+		Protocols: ProtocolSuite{
+			DoHIP1111:    DoHCheckResult{OK: false, Err: "TIMEOUT"},
+			DoHIP1111H2:  DoHCheckResult{OK: true, HTTPCode: 200},
+			DoHIP9999:    DoHCheckResult{OK: true, HTTPCode: 200},
+			DoHIP8888:    DoHCheckResult{OK: true, HTTPCode: 200},
+			DoHIPAdGuard: DoHCheckResult{OK: true, HTTPCode: 200},
+		},
+		Fastly: map[string]FastlyResult{
+			"151.101.18.132_full":  {RC: 28, Bytes: 0, Stalled: true, StallStage: "zero_bytes"},
+			"151.101.130.132_full": {RC: 28, Bytes: 0, Stalled: true, StallStage: "zero_bytes"},
+			"151.101.66.132_full":  {RC: 28, Bytes: 6337, Stalled: true, StallStage: "early_5kb"},
+			"146.75.118.132_full":  {RC: 28, Bytes: 245618, Stalled: true, StallStage: "mid_128kb"},
+			"151.101.2.132_full":   {RC: 28, Bytes: 111039, Stalled: true, StallStage: "mid_41kb"},
+			"151.101.194.132_full": {RC: 28, Bytes: 321457, Stalled: true, StallStage: "mid_256kb"},
+		},
+		Speedtest: SpeedtestReport{
+			International: SpeedtestSide{OK: true, SingleStreamMbps: 27.13, MultiStreamMbps: 57.61, MultiStreamCount: 4},
+		},
+	}
+	v6Sum := BuildDiagnosisSummary(mciV6Rep)
+	if !v6Sum.FastlyAllStalled || v6Sum.FastlyStalledCount != 6 || v6Sum.FastlyHealthyPOP != "" {
+		t.Fatalf("expected FastlyAllStalled=true and count=6, got %+v", v6Sum)
+	}
+	if !v6Sum.Cloudflare1111H1Broken || v6Sum.RecommendedDNS != "https://9.9.9.9/dns-query" || !v6Sum.BareIPDoHWorks {
+		t.Fatalf("expected dynamic Quad9 fallback and H1 warning, got %+v", v6Sum)
+	}
+	if v6Sum.IntlSingleStreamRatio <= 0 || v6Sum.IntlSingleStreamRatio >= 0.70 {
+		t.Fatalf("expected IntlSingleStreamRatio < 0.70, got %.2f", v6Sum.IntlSingleStreamRatio)
+	}
+	joinedEN := strings.Join(v6Sum.FindingsEN, "\n")
+	if strings.Contains(joinedEN, "healthy POP: .") || !strings.Contains(joinedEN, "none (all tested POPs stalled)") || !strings.Contains(joinedEN, "9.9.9.9") || !strings.Contains(joinedEN, "Single-stream international") {
+		t.Fatalf("unexpected v6 FindingsEN: %s", joinedEN)
+	}
+	joinedFA := strings.Join(v6Sum.FindingsFA, "\n")
+	if strings.Contains(joinedFA, "نود سالم: .") || !strings.Contains(joinedFA, "هیچ‌کدام") || !strings.Contains(joinedFA, "9.9.9.9") {
+		t.Fatalf("unexpected v6 FindingsFA: %s", joinedFA)
 	}
 	if rep.Summary.HealthScore >= 70 {
 		t.Fatalf("expected degraded HealthScore, got %d", rep.Summary.HealthScore)

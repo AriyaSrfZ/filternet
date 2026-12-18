@@ -1,6 +1,6 @@
 # Hiddify / Go Core Integration Guide (`pkg/filternet`)
 
-**FilterNet (`v2.3.0`)** exposes a clean, **zero-dependency Pure Go package** designed for direct embedding inside **`hiddify-core`** (`sing-box`), `gomobile` (Android/iOS), desktop Flutter apps (Windows/macOS/Linux), and standalone diagnostic binaries — while keeping the independent **FilterNet** tool & repository fully standalone under **Aiden Azad (V7lthronyx)**.
+**FilterNet (`v2.4.0`)** exposes a clean, **zero-dependency Pure Go package** designed for direct embedding inside **`hiddify-core`** (`sing-box`), `gomobile` (Android/iOS), desktop Flutter apps (Windows/macOS/Linux), and standalone diagnostic binaries — while keeping the independent **FilterNet** tool & repository fully standalone under **Aiden Azad (V7lthronyx)**.
 
 ---
 
@@ -89,8 +89,8 @@ filternet-go -region ir -i eth0 -redact -o report.html
 - **Executive Plain-Language Verdict & Health Score (`0–100`)** distinguishing local router/antenna packet loss from ISP core censorship (`ISP_CORE_FILTERING_CONFIRMED`).
 - **3-Way Fault Attribution Cards:** Tier 1 Gateway/Modem (`loss %`, `p50 ms`, `jitter ms`) vs Tier 2 Domestic Core (`region`-configured) vs Tier 3 International Route & DPI.
 - **Domestic vs International Speedtest:** Live **1-connection & 4-connection** download benchmarks plus adaptive upload (`domestic_upload` when provided in region JSON + `speed.cloudflare.com/__up`) with embedded vector **SVG speed curve** + bandwidth gap ratio.
-- **Smart Circumvention & Hiddify Stack Advisor:** Recommends working protocols (`vless-reality-xhttp`, `vless-reality-vision`, `tlshello` Fragment lengths, Bare-IP DoH `https://1.1.1.1/dns-query`).
-- **All 5 Forensic Matrices:** DNS (`53`/`TCP-53`/`5353`/`HTTPS Type 65`), Encrypted DNS, `QUIC`/`DoQ` & Alt Ports (`2083`/`8443`/`51820`), Synthetic `404` SNI + Inline `HTTP 302`-in-TLS & `split_2b`/`rec_split_2`/`rec_split_5`, Fastly Full-GET Stalls (`5.5 KB`, `~41 KB` & `128–256 KB`), and Cloud Provider Blackholes (`Hetzner`, `Vultr`, `Cloudflare`, `Linode`, `DigitalOcean`, `OVH`, `Azure`).
+- **Smart Circumvention & Hiddify Stack Advisor:** Recommends working protocols (`vless-reality-xhttp`, `vless-reality-vision`, `tlshello` Fragment lengths) and dynamically selects the first reachable Bare-IP DoH (`1.1.1.1` H1/H2, `9.9.9.9` H2, `8.8.8.8`, `94.140.14.14`), flagging `Cloudflare1111H1Broken`, `FastlyAllStalled`, and `IntlSingleStreamRatio` when detected.
+- **All 5 Forensic Matrices:** DNS (`53`/`TCP-53`/`5353`/`HTTPS Type 65`), Multi-Provider Encrypted DNS (incl. RFC 8484 HTTP/2 `9.9.9.9` & `1.1.1.1` H1/H2), `QUIC`/`DoQ` & Sequential `PortQuiz` (`443`/`853`/`2083`/`8443`/`51820`), Synthetic `404` SNI + Inline `HTTP 302`-in-TLS & `split_2b`/`rec_split_2`/`rec_split_5`, Fastly **6-POP `512 KB`** Full-GET Stalls (`5.5 KB`, `~41 KB`, `128 KB` & `256–512 KB`), and Cloud Provider Blackholes (`Hetzner`, `Vultr`, `Cloudflare`, `Linode`, `DigitalOcean`, `OVH`, `Azure`).
 - **Offline Bilingual Switcher & Regulatory Export:** Live `فارسی / English` toggle + `Print / Save as PDF` formatted cleanly for **195.cra.ir** evidence filing, signed with a SHA-256 report digest and attribution to **Aiden Azad (V7lthronyx)**.
 
 ### Live Forensic HTML Preview (Captured on Real MCI LAN `eth0`)

@@ -13,7 +13,7 @@ from .config_gen import (
     export_bundle_to_dir,
 )
 from .dns_raw import classify_dns_verdict, pick_local_stub, query_dns_raw, run_dns_checks
-from .dpi import doh_probe, run_cloud_checks, run_dpi_checks, run_protocol_checks, run_root_cause_checks
+from .dpi import doh_probe, doh_wire_probe, run_cloud_checks, run_dpi_checks, run_protocol_checks, run_root_cause_checks
 from .fastly import DEBIAN_POPS, pick_healthy_mirrors, probe_fastly_debian_full, run_fastly_checks
 from .hosts_mgr import apply_pins, default_hosts_path, read_managed_pins, revert_pins
 from .net_os import (
@@ -134,7 +134,7 @@ def _android_dns_guide():
         "Android Encrypted DNS Guide (FilterNet):",
         "  1. Native Android Private DNS uses DoT (TCP/853), which Dec-2026 filtering blocks (0/7).",
         "  2. Use RethinkDNS / Intra / Nebulo set to Bare-IP DoH:",
-        "     URL: https://1.1.1.1/dns-query  (or https://9.9.9.10/dns-query)",
+        "     URL: https://9.9.9.9/dns-query  (or https://8.8.8.8/dns-query, https://94.140.14.14/dns-query, https://1.1.1.1/dns-query)",
         "  3. Avoid domain-based DoH like https://cloudflare-dns.com/dns-query until tunnel is up.",
     ]) + "\n"
 
@@ -143,7 +143,7 @@ def _chrome_dns_guide():
     return "\n".join([
         "Chrome / Edge / Brave Encrypted DNS Guide (FilterNet):",
         "  Settings -> Privacy & Security -> Use Secure DNS -> With Custom:",
-        "  Enter: https://1.1.1.1/dns-query",
+        "  Enter: https://9.9.9.9/dns-query (fallback: https://8.8.8.8/dns-query or https://1.1.1.1/dns-query)",
         "  Windows Policy Key (PowerShell Admin):",
         "  reg add HKLM\\SOFTWARE\\Policies\\Google\\Chrome /v DnsOverHttpsMode /t REG_SZ /d secure /f",
         "  reg add HKLM\\SOFTWARE\\Policies\\Google\\Chrome /v DnsOverHttpsTemplates /t REG_SZ /d https://1.1.1.1/dns-query /f",
@@ -236,7 +236,9 @@ def print_probe_summary(rep, pal=None, redact=False):
     doq_res = p.get("doq_adguard_853", {"ok": False, "err": "skipped"})
     h3_res = p.get("quic_cf_443", {"ok": False, "err": "skipped"})
     print(f"  DoQ 853 / HTTP3 QUIC 443   : {doq_res.get('ok')} ({doq_res.get('err') or 'OK'}) / {h3_res.get('ok')} ({h3_res.get('err') or 'OK'})")
-    print(f"  DoH (bare-IP 1.1.1.1)      : {p['doh_ip_1111']['ok']} ({p['doh_ip_1111'].get('http_code') or p['doh_ip_1111'].get('err')})")
+    print(f"  DoH (bare-IP 1.1.1.1 H1/H2): {p['doh_ip_1111']['ok']} ({p['doh_ip_1111'].get('http_code') or p['doh_ip_1111'].get('err')}) / {p.get('doh_ip_1111_h2', {}).get('ok', 'n/a')}")
+    if "doh_ip_8888" in p or "doh_ip_9999" in p or "doh_ip_adguard" in p:
+        print(f"  DoH Alt (8.8.8.8/9.9.9.9/AG): {p.get('doh_ip_8888', {}).get('ok', 'n/a')} / {p.get('doh_ip_9999', {}).get('ok', 'n/a')} / {p.get('doh_ip_adguard', {}).get('ok', 'n/a')}")
     print(f"  DoH (domain cloudflare-dns): {p['doh_domain_cf']['ok']} ({p['doh_domain_cf'].get('http_code') or p['doh_domain_cf'].get('err')})")
     print(f"  NTP (Google / Cloudflare)  : {p['ntp_google']['ok']} / {p['ntp_cloudflare']['ok']}")
     print(f"  PMTU 1500B (1472+28)       : {p['pmtu_1500_ok']}")
@@ -252,7 +254,7 @@ def print_probe_summary(rep, pal=None, redact=False):
     print(f"  cloudflare.com TLS / HTTPS : {d['cloudflare_tls']['outcome']} / HTTP {d['cloudflare_https'].get('status') or d['cloudflare_https'].get('error')}")
 
     f = view["fastly"]
-    print(pal.cyan("\n[4] Fastly deb.debian.org Stall Check (5.5 KB Range vs ~41 KB Full GET)"))
+    print(pal.cyan("\n[4] Fastly deb.debian.org Stall Check (6 POPs · 512 KB Full GET)"))
     for key in (
         "151.101.18.132_4k",
         "151.101.18.132_20k",
@@ -262,6 +264,8 @@ def print_probe_summary(rep, pal=None, redact=False):
         "151.101.130.132_full",
         "151.101.66.132_full",
         "146.75.118.132_full",
+        "151.101.2.132_full",
+        "151.101.194.132_full",
     ):
         if key in f:
             item = f[key]
@@ -286,13 +290,28 @@ def summarize_findings(doc_rep=None, probe_rep=None):
         ext_v = classify_dns_verdict(doc_rep["udp53_8844_probe"])
         if ext_v.startswith(("SINKHOLE", "FORCED_SAFESEARCH", "PRIVATE_HIJACK")):
             tips.append("Plain DNS is being altered by your network. Use bare-IP DoH via: filternet dns-config")
+        alt_doh = [
+            url for key, url in (
+                ("doh_ip_9999", "9.9.9.9"),
+                ("doh_ip_8888", "8.8.8.8"),
+                ("doh_ip_adguard", "94.140.14.14"),
+            )
+            if doc_rep.get(key, {}).get("ok")
+        ]
         if doc_rep["doh_ip_1111"]["ok"] and not doc_rep["doh_domain_cf"]["ok"]:
             tips.append("Domain DoH (cloudflare-dns.com) is blocked while bare-IP DoH (1.1.1.1) works.")
+        elif not doc_rep["doh_ip_1111"]["ok"] and alt_doh:
+            tips.append(f"Bare-IP DoH 1.1.1.1 failed on HTTP/1.1 while alternative bare-IP DoH ({', '.join(alt_doh)}) succeeded.")
         f = doc_rep["fastly"]
-        stalled_mid = [k for k in ("151.101.130.132_full", "151.101.66.132_full") if k in f and f[k].get("stalled")]
-        healthy_full = f.get("146.75.118.132_full", {}).get("rc") == 0 or f.get("146.75.118.132_20k", {}).get("bytes", 0) >= 20000
-        if (f["151.101.18.132_20k"]["bytes"] < 20000 or stalled_mid) and healthy_full:
-            tips.append("Fastly node(s) stall mid-download (5.5 KB on .18.132 or ~41 KB on .130/.66, breaking apt/pip). Fix with: filternet hosts-pin apply")
+        full_keys = ("151.101.18.132_full", "151.101.130.132_full", "151.101.66.132_full", "146.75.118.132_full", "151.101.2.132_full", "151.101.194.132_full")
+        stalled_full = [k for k in full_keys if k in f and f[k].get("stalled")]
+        healthy_full = [k.replace("_full", "") for k in full_keys if k in f and not f[k].get("stalled")]
+        if stalled_full and healthy_full:
+            tips.append(f"Fastly node(s) stalled mid-download ({len(stalled_full)} stalled); healthy POP: {healthy_full[0]}. Fix with: filternet hosts-pin apply")
+        elif stalled_full and not healthy_full:
+            tips.append(f"All {len(stalled_full)} tested Fastly POPs stalled on 512 KB GET (total CDN collapse, breaking apt/pip); route apt/pip via proxy.")
+        elif f["151.101.18.132_20k"]["bytes"] < 20000 and f.get("146.75.118.132_20k", {}).get("bytes", 0) >= 20000:
+            tips.append("Fastly node(s) stall mid-download (5.5 KB on .18.132, breaking apt/pip). Fix with: filternet hosts-pin apply")
         if not doc_rep["pmtu_1500_ok"]:
             tips.append("1500B unfragmented packets failed (normal inside a VPN tunnel; set WireGuard MTU = 1280).")
 
@@ -314,8 +333,20 @@ def summarize_findings(doc_rep=None, probe_rep=None):
             if t53 and classify_dns_verdict(t53).startswith("OK"):
                 tips.append("DNS over TCP/53 (1.1.1.1) returned clean unspoofed replies while UDP/53 was forged.")
         p = probe_rep["protocols"]
+        alt_doh = [
+            url for key, url in (
+                ("doh_ip_9999", "9.9.9.9"),
+                ("doh_ip_8888", "8.8.8.8"),
+                ("doh_ip_adguard", "94.140.14.14"),
+            )
+            if p.get(key, {}).get("ok")
+        ]
         if p["doh_ip_1111"]["ok"] and not p["doh_domain_cf"]["ok"]:
             tips.append("Domain-based encrypted DNS is blocked while bare-IP DoH (1.1.1.1) works cleanly.")
+        elif not p["doh_ip_1111"]["ok"] and p.get("doh_ip_1111_h2", {}).get("ok"):
+            tips.append(f"Cloudflare bare-IP DoH (1.1.1.1) failed over HTTP/1.1 while HTTP/2 succeeded; prefer {', '.join(alt_doh) or 'HTTP/2 clients'}.")
+        elif not p["doh_ip_1111"]["ok"] and alt_doh:
+            tips.append(f"Cloudflare bare-IP DoH (1.1.1.1) failed while alternative bare-IP DoH ({', '.join(alt_doh)}) succeeded.")
         if p.get("portquiz_443", {}).get("ok") and (
             (p.get("portquiz_8443") and not p["portquiz_8443"].get("ok"))
             or (p.get("portquiz_2083") and not p["portquiz_2083"].get("ok"))
@@ -334,9 +365,13 @@ def summarize_findings(doc_rep=None, probe_rep=None):
         if not d["synthetic_hetzner_404"]["ok"] and d["synthetic_hetzner_ctrl"]["ok"]:
             tips.append("Confirmed mid-path keyword filtering: even non-existent domains sent to a clean server were cut.")
         f = probe_rep["fastly"]
-        stalled_full = [k for k in ("151.101.18.132_full", "151.101.130.132_full", "151.101.66.132_full") if k in f and f[k].get("stalled")]
-        if stalled_full:
-            tips.append(f"Fastly POP stalls detected on full GET ({', '.join(stalled_full)}). Fix apt/pip with: filternet hosts-pin apply")
+        full_keys = ("151.101.18.132_full", "151.101.130.132_full", "151.101.66.132_full", "146.75.118.132_full", "151.101.2.132_full", "151.101.194.132_full")
+        stalled_full = [k for k in full_keys if k in f and f[k].get("stalled")]
+        healthy_full = [k.replace("_full", "") for k in full_keys if k in f and not f[k].get("stalled")]
+        if stalled_full and not healthy_full:
+            tips.append(f"All {len(stalled_full)} tested Fastly POPs stalled on 512 KB GET ({', '.join(stalled_full)}); route apt/pip through proxy.")
+        elif stalled_full:
+            tips.append(f"Fastly POP stalls detected on full GET ({', '.join(stalled_full)}); healthy POP: {healthy_full[0]}. Fix apt/pip with: filternet hosts-pin apply")
         elif f["151.101.18.132_20k"]["bytes"] < 20000 and f["146.75.118.132_20k"]["bytes"] >= 20000:
             tips.append("Fastly node 151.101.18.132 stalled above ~5.5 KB. Fix downloads/updates with: filternet hosts-pin apply")
         c = probe_rep.get("cloud") or {}
@@ -358,6 +393,9 @@ def run_doctor(source_ip=None, bind_iface=None):
         f_stub = ex.submit(query_dns_raw, stub, "x.com", 1, 53, "udp", None if stub.startswith("127.") else source_ip, 2.0, None if stub.startswith("127.") else bind_iface)
         f_ext = ex.submit(query_dns_raw, "8.8.4.4", "x.com", 1, 53, "udp", source_ip, 2.0, bind_iface)
         f_doh_ip = ex.submit(doh_probe, "1.1.1.1", "1.1.1.1", source_ip, 4.0, bind_iface)
+        f_doh_8888 = ex.submit(doh_wire_probe, "8.8.8.8", source_ip, 4.0, bind_iface, False)
+        f_doh_9999 = ex.submit(doh_wire_probe, "9.9.9.9", source_ip, 4.0, bind_iface, True)
+        f_doh_ag = ex.submit(doh_wire_probe, "94.140.14.14", source_ip, 4.0, bind_iface, False)
         f_doh_dom = ex.submit(doh_probe, "104.16.248.249", "cloudflare-dns.com", source_ip, 4.0, bind_iface)
         f_fastly = ex.submit(run_fastly_checks, source_ip, bind_iface)
         f_pmtu = ex.submit(pmtu_check, "1.1.1.1", 1472, source_ip, bind_iface)
@@ -373,6 +411,9 @@ def run_doctor(source_ip=None, bind_iface=None):
         "local_stub_probe": f_stub.result(),
         "udp53_8844_probe": f_ext.result(),
         "doh_ip_1111": f_doh_ip.result(),
+        "doh_ip_8888": f_doh_8888.result(),
+        "doh_ip_9999": f_doh_9999.result(),
+        "doh_ip_adguard": f_doh_ag.result(),
         "doh_domain_cf": f_doh_dom.result(),
         "fastly": f_fastly.result(),
         "hosts_path": str(default_hosts_path()),
@@ -410,14 +451,16 @@ def cmd_doctor(args):
     print(f"Configured DNS   : {', '.join(view['configured_dns']) or 'none detected'}")
     print(f"Local Stub ({view['local_stub']}): {classify_dns_verdict(view['local_stub_probe'])}")
     print(f"UDP/53 @8.8.4.4  : {classify_dns_verdict(view['udp53_8844_probe'])}")
-    print(f"DoH IP / Domain  : 1.1.1.1={view['doh_ip_1111']['ok']} | cloudflare-dns.com={view['doh_domain_cf']['ok']}")
+    print(f"DoH IP / Domain  : 1.1.1.1={view['doh_ip_1111']['ok']} | 8.8.8.8={view.get('doh_ip_8888', {}).get('ok', 'n/a')} | 9.9.9.9={view.get('doh_ip_9999', {}).get('ok', 'n/a')} | AG={view.get('doh_ip_adguard', {}).get('ok', 'n/a')} | cf-dom={view['doh_domain_cf']['ok']}")
     print(f"PMTU 1500B       : {view['pmtu_1500_ok']}")
     print(f"Hosts Pins       : {view['hosts_pins'] or 'none'} ({view['hosts_path']})")
     f = view["fastly"]
-    f18 = f.get("151.101.18.132_full", f["151.101.18.132_20k"])
-    f130 = f.get("151.101.130.132_full", f["151.101.130.132_20k"])
-    f146 = f.get("146.75.118.132_full", f["146.75.118.132_20k"])
-    print(f"Fastly Full GET  : .18={f18['bytes']}B ({f18.get('stall_stage', '-')}) | .130={f130['bytes']}B ({f130.get('stall_stage', '-')}) | .146={f146['bytes']}B ({f146.get('stall_stage', '-')})")
+    parts = []
+    for k, lbl in (("151.101.18.132_full", ".18"), ("151.101.130.132_full", ".130"), ("151.101.66.132_full", ".66"), ("146.75.118.132_full", ".146"), ("151.101.2.132_full", ".2"), ("151.101.194.132_full", ".194")):
+        it = f.get(k)
+        if it:
+            parts.append(f"{lbl}={it['bytes']}B ({it.get('stall_stage', '-')})")
+    print("Fastly Full GET  : " + " | ".join(parts))
     if view["interfaces"]:
         print("Interfaces:")
         for line in view["interfaces"][:10]:
@@ -433,7 +476,7 @@ def cmd_hosts_pin(args):
         print(f"Hosts file: {default_hosts_path()}")
         pins = read_managed_pins()
         print("Active pins:", pins if pins else "None")
-        for ip in ("151.101.18.132", *DEBIAN_POPS):
+        for ip in DEBIAN_POPS:
             res = probe_fastly_debian_full(ip)
             tag = "HEALTHY" if (res["rc"] == 0 and not res["stalled"]) else f"STALL ({res['stall_stage']})"
             print(f"  {ip:<16} -> HTTP {res['http_code']}, {res['bytes']} bytes ({tag})")

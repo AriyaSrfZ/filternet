@@ -87,13 +87,13 @@ IRAN_FILTERING_PROFILES = {
         "notes": "Recommended default for AS197207/AS58224 post-Dec-2026 where UDP/QUIC is dropped and RST arrives at 51ms.",
     },
     "iran-mobile-mci": {
-        "title": "Iran Mobile MCI / Irancell (XHTTP Packet Split + Reality Vision + CDN Fallback)",
+        "title": "Iran Mobile MCI / Irancell (XHTTP Packet Split + Reality Vision + rec_split_2 + CDN Fallback)",
         "protocols": ["vless-reality-xhttp", "vless-reality-vision", "vless-ws-cdn", "trojan-tls"],
         "use_fragment": True,
         "fragment": {"packets": "tlshello", "length": "5-20", "interval": "1-3"},
-        "dns": "https://1.1.1.1/dns-query",
+        "dns": "https://9.9.9.9/dns-query",
         "avoid_udp_primary": True,
-        "notes": "Optimized for MCI 4G/5G/LAN filtering with XHTTP stealth transport plus Reality Vision backup.",
+        "notes": "Updated Dec-18-2026 for AS197207: TCP/53 & 5353 DNS poisoned, dual-TTL RST (TTL=60 + TTL=191/192), 6/6 Fastly POPs stalled, 1.1.1.1 DoH H1 broken (prefer 9.9.9.9/8.8.8.8/94.140.14.14), rec_split_2/5 bypass 11/11.",
     },
     "iran-cdn-rescue": {
         "title": "Iran CDN Rescue (For High-Risk / Degraded IPs: DO, Linode, OVH)",
