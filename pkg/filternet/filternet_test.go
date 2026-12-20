@@ -100,7 +100,7 @@ func TestMetadataAndBranding(t *testing.T) {
 	if Author != "Aiden Azad" {
 		t.Fatalf("unexpected Author: %s", Author)
 	}
-	if Version != "2.4.0" {
+	if Version != "2.4.1" {
 		t.Fatalf("unexpected Version: %s", Version)
 	}
 	if RepoURL != "https://github.com/v7lthronyx1/filternet" {
@@ -544,7 +544,7 @@ func TestErrorCompactionAndRedaction(t *testing.T) {
 
 func TestRegionConfigFilesValid(t *testing.T) {
 	regDir := filepath.Join("..", "..", "regions")
-	for _, code := range []string{"ir", "cn", "ru", "global"} {
+	for _, code := range []string{"ir", "cn", "ru", "tr", "af", "id", "br", "global"} {
 		raw, err := os.ReadFile(filepath.Join(regDir, code+".json"))
 		if err != nil {
 			t.Fatalf("read %s.json: %v", code, err)
@@ -666,5 +666,48 @@ func TestSingleMultiDownloadAndAdaptiveUpload(t *testing.T) {
 	}, 3*time.Second)
 	if !upOK || bestUp <= 0 || singleUp <= 0 || multiUp <= 0 || upBytes <= 0 {
 		t.Fatalf("MeasureAdaptiveUpload failed: ok=%v best=%.2f single=%.2f multi=%.2f bytes=%d", upOK, bestUp, singleUp, multiUp, upBytes)
+	}
+}
+
+func TestUnknownRegion404FastFallbackAndCache(t *testing.T) {
+	for _, alias := range []string{"", "other", "OTHER", "auto", "default", "none", "world", "all"} {
+		if got := NormalizeRegion(alias); got != "global" {
+			t.Fatalf("NormalizeRegion(%q) = %q, want global", alias, got)
+		}
+	}
+	if got := NormalizeRegion(" TR "); got != "tr" {
+		t.Fatalf("NormalizeRegion(\" TR \") = %q, want tr", got)
+	}
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	pn, err := NewProbeNet("", "127.0.0.1", nil, nil)
+	if err != nil {
+		t.Fatalf("NewProbeNet: %v", err)
+	}
+	cacheDir := t.TempDir()
+	ctx := context.Background()
+
+	rc1, src1 := LoadRegionConfig(ctx, pn, Options{
+		Region:          "zz",
+		RegionConfigURL: srv.URL + "/%s.json",
+		CacheDir:        cacheDir,
+	})
+	if src1 != "fallback_global" || !rc1.Fallback || rc1.Region != "zz" || len(rc1.InternationalDownload) == 0 || hits.Load() != 1 {
+		t.Fatalf("unexpected first 404 fallback: src=%q fallback=%v region=%q hits=%d", src1, rc1.Fallback, rc1.Region, hits.Load())
+	}
+
+	rc2, src2 := LoadRegionConfig(ctx, pn, Options{
+		Region:          "zz",
+		RegionConfigURL: srv.URL + "/%s.json",
+		CacheDir:        cacheDir,
+	})
+	if src2 != "fallback_global_cache" || !rc2.Fallback || rc2.Region != "zz" || hits.Load() != 1 {
+		t.Fatalf("expected cached fallback without extra HTTP hit: src=%q fallback=%v region=%q hits=%d", src2, rc2.Fallback, rc2.Region, hits.Load())
 	}
 }

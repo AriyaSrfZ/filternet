@@ -53,6 +53,7 @@ type RegionConfig struct {
 	ExtraDNSProbes        []DNSProbeSpec  `json:"extra_dns_probes"`
 	HTTPBlockSignatures   []string        `json:"http_block_signatures"`
 	SinkholePrefixes      []string        `json:"sinkhole_prefixes"`
+	Fallback              bool            `json:"fallback,omitempty"`
 }
 
 func NormalizeRegion(region string) string {
@@ -68,10 +69,12 @@ func NormalizeRegion(region string) string {
 		}
 	}
 	out := b.String()
-	if out == "" {
+	switch out {
+	case "", "other", "default", "auto", "none", "world", "all":
 		return "global"
+	default:
+		return out
 	}
-	return out
 }
 
 func DefaultGlobalRegionConfig() *RegionConfig {
@@ -154,6 +157,27 @@ func ParseRegionConfig(data []byte) (*RegionConfig, error) {
 	return &rc, nil
 }
 
+func buildFallbackGlobal(cacheDir, region string) (*RegionConfig, []byte) {
+	var base *RegionConfig
+	globalCache := filepath.Join(cacheDir, "global.json")
+	if info, err := os.Stat(globalCache); err == nil && time.Since(info.ModTime()) <= regionCacheTTL {
+		if raw, rErr := os.ReadFile(globalCache); rErr == nil {
+			if parsed, pErr := ParseRegionConfig(raw); pErr == nil && !parsed.Fallback {
+				base = parsed
+			}
+		}
+	}
+	if base == nil {
+		base = DefaultGlobalRegionConfig()
+	}
+	if region != "" && region != "global" {
+		base.Region = region
+	}
+	base.Fallback = true
+	raw, _ := json.Marshal(base)
+	return base, raw
+}
+
 func LoadRegionConfig(ctx context.Context, pn *ProbeNet, opts Options) (*RegionConfig, string) {
 	if len(opts.RegionConfigJSON) > 0 {
 		if rc, err := ParseRegionConfig(opts.RegionConfigJSON); err == nil {
@@ -168,22 +192,31 @@ func LoadRegionConfig(ctx context.Context, pn *ProbeNet, opts Options) (*RegionC
 	}
 	cacheFile := filepath.Join(cacheDir, region+".json")
 
+	if info, err := os.Stat(cacheFile); err == nil && time.Since(info.ModTime()) <= regionCacheTTL {
+		if raw, rErr := os.ReadFile(cacheFile); rErr == nil {
+			if rc, pErr := ParseRegionConfig(raw); pErr == nil {
+				if rc.Fallback {
+					return rc, "fallback_global_cache"
+				}
+				return rc, "cache"
+			}
+		}
+	}
+
 	if customURL := strings.TrimSpace(opts.RegionConfigURL); customURL != "" {
 		targetURL := customURL
 		if strings.Contains(customURL, "%s") {
 			targetURL = fmt.Sprintf(customURL, region)
 		}
-		if rc, raw, err := fetchRegionConfigURL(ctx, pn, targetURL); err == nil {
+		rc, raw, notFound, err := fetchRegionConfigURL(ctx, pn, targetURL)
+		if err == nil {
 			_ = writeAtomicFile(cacheFile, raw)
 			return rc, "custom_url"
 		}
-	}
-
-	if info, err := os.Stat(cacheFile); err == nil && time.Since(info.ModTime()) <= regionCacheTTL {
-		if raw, rErr := os.ReadFile(cacheFile); rErr == nil {
-			if rc, pErr := ParseRegionConfig(raw); pErr == nil {
-				return rc, "cache"
-			}
+		if notFound {
+			fb, fbRaw := buildFallbackGlobal(cacheDir, region)
+			_ = writeAtomicFile(cacheFile, fbRaw)
+			return fb, "fallback_global"
 		}
 	}
 
@@ -195,9 +228,15 @@ func LoadRegionConfig(ctx context.Context, pn *ProbeNet, opts Options) (*RegionC
 		{"jsdelivr", fmt.Sprintf(MirrorRegionBaseURL, region)},
 	}
 	for _, rs := range remoteSources {
-		if rc, raw, err := fetchRegionConfigURL(ctx, pn, rs.url); err == nil {
+		rc, raw, notFound, err := fetchRegionConfigURL(ctx, pn, rs.url)
+		if err == nil {
 			_ = writeAtomicFile(cacheFile, raw)
 			return rc, rs.name
+		}
+		if notFound {
+			fb, fbRaw := buildFallbackGlobal(cacheDir, region)
+			_ = writeAtomicFile(cacheFile, fbRaw)
+			return fb, "fallback_global"
 		}
 	}
 
@@ -214,10 +253,10 @@ func LoadRegionConfig(ctx context.Context, pn *ProbeNet, opts Options) (*RegionC
 	return def, "builtin_global"
 }
 
-func fetchRegionConfigURL(ctx context.Context, pn *ProbeNet, rawURL string) (*RegionConfig, []byte, error) {
+func fetchRegionConfigURL(ctx context.Context, pn *ProbeNet, rawURL string) (*RegionConfig, []byte, bool, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Hostname() == "" {
-		return nil, nil, fmt.Errorf("invalid region URL")
+		return nil, nil, false, fmt.Errorf("invalid region URL")
 	}
 	useTLS := strings.EqualFold(u.Scheme, "https")
 	port := 80
@@ -241,7 +280,7 @@ func fetchRegionConfigURL(ctx context.Context, pn *ProbeNet, rawURL string) (*Re
 		pinnedIP = resolveHostCleanIP(ctx, pn, host, "")
 	}
 	if pinnedIP == "" {
-		return nil, nil, fmt.Errorf("resolve region host failed")
+		return nil, nil, false, fmt.Errorf("resolve region host failed")
 	}
 	r := pn.FetchHTTPPinned(
 		ctx,
@@ -257,12 +296,15 @@ func fetchRegionConfigURL(ctx context.Context, pn *ProbeNet, rawURL string) (*Re
 		65536,
 		5*time.Second,
 	)
+	if r.OK && r.HTTPCode == http.StatusNotFound {
+		return nil, nil, true, fmt.Errorf("fetch region config HTTP 404")
+	}
 	if !r.OK || r.HTTPCode != http.StatusOK || len(r.BodyPreview) == 0 {
-		return nil, nil, fmt.Errorf("fetch region config HTTP %d: %s", r.HTTPCode, r.Err)
+		return nil, nil, false, fmt.Errorf("fetch region config HTTP %d: %s", r.HTTPCode, r.Err)
 	}
 	rc, err := ParseRegionConfig(r.BodyPreview)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
-	return rc, r.BodyPreview, nil
+	return rc, r.BodyPreview, false, nil
 }

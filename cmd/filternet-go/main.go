@@ -15,7 +15,7 @@ func main() {
 	outHTML := flag.String("o", "filternet-report.html", "Output HTML forensic report path")
 	outJSON := flag.String("json", "", "Optional output JSON path")
 	lang := flag.String("lang", "fa", "Default report language (fa or en)")
-	region := flag.String("region", "global", "Region profile to fetch dynamically (ir, cn, ru, global)")
+	region := flag.String("region", "global", "Region profile to fetch dynamically (ir, cn, ru, tr, af, id, br, global)")
 	regionURL := flag.String("region-url", "", "Optional custom region config URL template")
 	iface := flag.String("i", "", "Network interface name or source IPv4 to bind")
 	srcIP := flag.String("source-ip", "", "Explicit local IPv4 source address")
