@@ -31,11 +31,13 @@ type htmlViewData struct {
 	DPIRows      []htmlRow
 	FastlyRows   []htmlRow
 	CloudRows    []htmlRow
-	RawJSON      string
+	RawJSON           string
 	IRSamplesN        int
 	EXTSamplesN       int
 	HasCloud          bool
 	SignedLatencyDiff string
+	DomesticLabelEN   string
+	DomesticLabelFA   string
 }
 
 func RenderHTMLBytes(rep *Report) ([]byte, error) {
@@ -97,10 +99,12 @@ func buildHTMLViewData(rep *Report) htmlViewData {
 	p := rep.Protocols
 	protoRows := []htmlRow{
 		{Key: "PortQuiz TCP (443 / 853 / 51820)", ValA: p.PortQuizIP, ValB: fmt.Sprintf("%.0f / %.0f / %.0f ms", p.PortQuiz443.RTTMs, p.PortQuiz853.RTTMs, p.PortQuiz51820.RTTMs), Status: fmt.Sprintf("%t / %t / %t", p.PortQuiz443.OK, p.PortQuiz853.OK, p.PortQuiz51820.OK), OK: p.PortQuiz443.OK && p.PortQuiz853.OK && p.PortQuiz51820.OK},
+		{Key: "PortQuiz Alt HTTPS (2083 / 8443)", ValA: p.PortQuizIP, ValB: fmt.Sprintf("%.0f / %.0f ms", p.PortQuiz2083.RTTMs, p.PortQuiz8443.RTTMs), Status: boolPairLabel(p.PortQuiz2083.OK, p.PortQuiz8443.OK), OK: p.PortQuiz2083.OK && p.PortQuiz8443.OK},
 		{Key: "DoT TLS 853 (1.1.1.1 / AdGuard)", ValA: "TCP/853", ValB: fmt.Sprintf("%.0f / %.0f ms", p.DoT1111.RTTMs, p.DoTAdGuard.RTTMs), Status: boolPairLabel(p.DoT1111.TLSOK, p.DoTAdGuard.TLSOK), OK: p.DoT1111.TLSOK || p.DoTAdGuard.TLSOK},
 		{Key: "DoQ UDP 853 (AdGuard QUIC)", ValA: "94.140.14.14:853", ValB: fmt.Sprintf("%.0f ms (%d B)", p.DoQAdGuard853.RTTMs, p.DoQAdGuard853.Bytes), Status: passOrBlocked(p.DoQAdGuard853.OK, p.DoQAdGuard853.Err), OK: p.DoQAdGuard853.OK},
 		{Key: "HTTP/3 QUIC UDP 443 (Cloudflare)", ValA: "104.16.132.229:443", ValB: fmt.Sprintf("%.0f ms (%d B)", p.QUICCF443.RTTMs, p.QUICCF443.Bytes), Status: passOrBlocked(p.QUICCF443.OK, p.QUICCF443.Err), OK: p.QUICCF443.OK},
-		{Key: "Bare-IP DoH (1.1.1.1)", ValA: "HTTPS/443", ValB: fmt.Sprintf("%.0f ms (HTTP %d)", p.DoHIP1111.RTTMs, p.DoHIP1111.HTTPCode), Status: passOrBlocked(p.DoHIP1111.OK, p.DoHIP1111.Err), OK: p.DoHIP1111.OK},
+		{Key: "Bare-IP DoH 1.1.1.1 (H1 / H2)", ValA: "HTTPS/443", ValB: fmt.Sprintf("HTTP %d / %d", p.DoHIP1111.HTTPCode, p.DoHIP1111H2.HTTPCode), Status: boolPairLabel(p.DoHIP1111.OK, p.DoHIP1111H2.OK), OK: p.DoHIP1111.OK || p.DoHIP1111H2.OK},
+		{Key: "Bare-IP DoH Alt (8.8.8.8 / 9.9.9.9 H2 / AdGuard)", ValA: "RFC 8484", ValB: fmt.Sprintf("%d / %d / %d", p.DoHIP8888.HTTPCode, p.DoHIP9999.HTTPCode, p.DoHIPAdGuard.HTTPCode), Status: fmt.Sprintf("%t / %t / %t", p.DoHIP8888.OK, p.DoHIP9999.OK, p.DoHIPAdGuard.OK), OK: p.DoHIP8888.OK || p.DoHIP9999.OK || p.DoHIPAdGuard.OK},
 		{Key: "Domain DoH (cloudflare-dns.com / dns.google)", ValA: "HTTPS SNI", ValB: fmt.Sprintf("HTTP %d / %d", p.DoHDomainCF.HTTPCode, p.DoHDomainGoogle.HTTPCode), Status: boolPairLabel(p.DoHDomainCF.OK, p.DoHDomainGoogle.OK), OK: p.DoHDomainCF.OK || p.DoHDomainGoogle.OK},
 		{Key: "NTP Time Sync (Google / Cloudflare)", ValA: "UDP/123", ValB: fmt.Sprintf("%.0f / %.0f ms", p.NTPGoogle.RTTMs, p.NTPCloudflare.RTTMs), Status: boolPairLabel(p.NTPGoogle.OK, p.NTPCloudflare.OK), OK: p.NTPGoogle.OK && p.NTPCloudflare.OK},
 	}
@@ -142,6 +146,7 @@ func buildHTMLViewData(rep *Report) htmlViewData {
 	fastlyOrder := []string{
 		"151.101.18.132_4k", "151.101.18.132_20k", "146.75.118.132_20k", "151.101.130.132_20k",
 		"151.101.18.132_full", "151.101.130.132_full", "151.101.66.132_full", "146.75.118.132_full",
+		"151.101.2.132_full", "151.101.194.132_full",
 	}
 	var fastlyRows []htmlRow
 	for _, k := range fastlyOrder {
@@ -199,6 +204,8 @@ func buildHTMLViewData(rep *Report) htmlViewData {
 		EXTSamplesN:       len(rep.Speedtest.International.SamplesMbps),
 		HasCloud:          len(cloudRows) > 0,
 		SignedLatencyDiff: diffStr,
+		DomesticLabelEN:   nonEmpty(rep.RegionLabelEN, "Domestic"),
+		DomesticLabelFA:   nonEmpty(rep.RegionLabelFA, "داخل کشور"),
 	}
 }
 
@@ -592,10 +599,11 @@ th {
       <span class="badge badge-dark mono">{{.Report.ReportID}}</span>
       <span class="badge badge-blue mono">{{.Report.OS}}/{{.Report.Arch}}</span>
       {{if .Report.OperatorLabel}}<span class="badge mono">{{.Report.OperatorLabel}}</span>{{end}}
+      {{if .Report.Region}}<span class="badge mono">REGION: {{.Report.Region}}</span>{{end}}
     </div>
     <div class="toolbar">
       <button class="btn" onclick="toggleLang()" data-fa="تغییر زبان (English)" data-en="Switch Language (فارسی)"></button>
-      <button class="btn btn-accent" onclick="window.print()" data-fa="چاپ / ذخیره PDF (شکایت ۱۹۵)" data-en="Print / Save PDF"></button>
+      <button class="btn btn-accent" onclick="window.print()" data-fa="چاپ / ذخیره PDF" data-en="Print / Save PDF"></button>
       <button class="btn" onclick="copyJSON()" id="copy-btn" data-fa="کپی گزارش JSON" data-en="Copy JSON"></button>
     </div>
   </div>
@@ -641,7 +649,7 @@ th {
     </div>
     <div class="card" style="margin-bottom:0;">
       <div class="card-title">
-        <span data-fa="لایه ۲: شبکه داخلی ایران" data-en="Tier 2: Domestic Iran Core"></span>
+        <span data-fa="لایه ۲: شبکه داخلی ({{.DomesticLabelFA}})" data-en="Tier 2: Domestic Core ({{.DomesticLabelEN}})"></span>
         {{if .Report.Speedtest.DomesticTier.OK}}<span class="badge badge-ok">OK</span>{{else}}<span class="badge badge-bad">DROP</span>{{end}}
       </div>
       <div class="metric-big mono" style="color:var(--teal);">{{printf "%.1f" .Report.Speedtest.DomesticTier.MedianMs}} ms</div>
@@ -656,22 +664,25 @@ th {
       </div>
       <div class="metric-big mono" style="color:var(--orange);">{{printf "%.1f" .Report.Speedtest.ForeignTier.MedianMs}} ms</div>
       <div class="muted mono" style="margin-top:4px;">
-        loss={{printf "%.1f" .Report.Speedtest.ForeignTier.LossPct}}% · QUIC={{if .Report.Summary.QUICBlocked}}DROP{{else}}OK{{end}} · RST={{if .Report.Summary.SNIResetConfirmed}}INJECTED{{else}}NO{{end}}
+        loss={{printf "%.1f" .Report.Speedtest.ForeignTier.LossPct}}% · QUIC={{if .Report.Summary.QUICBlocked}}DROP{{else}}OK{{end}} · DPI={{if .Report.Summary.InlineHTTP302Injected}}HTTP302{{else if .Report.Summary.SNIResetConfirmed}}RST{{else}}CLEAN{{end}}
       </div>
     </div>
   </div>
 
   <div class="card">
     <div class="card-title">
-      <span data-fa="مقایسه اسپیدتست داخل ایران در برابر خارج از کشور (مستندسازی شکایت)" data-en="Domestic Iran vs International Speedtest Comparison"></span>
+      <span data-fa="مقایسه اسپیدتست داخل کشور در برابر بین‌الملل" data-en="Domestic vs International Speedtest Comparison"></span>
       <span class="badge badge-dark mono">RATIO {{printf "%.2f" .Report.Speedtest.DownloadRatio}}x</span>
     </div>
     <div class="grid-2" style="margin-bottom:12px;">
       <div class="card spd-box-ir" style="margin-bottom:0;box-shadow:none;background:#FAFAF7;">
-        <div style="font-weight:900;color:var(--teal);" data-fa="سرعت داخل کشور (ایران)" data-en="Domestic Speed (Iran)"></div>
-        <div class="metric-big mono" style="margin:6px 0;color:var(--teal);">{{printf "%.2f" .Report.Speedtest.Domestic.DownloadMbps}} Mbps ↓</div>
+        <div style="font-weight:900;color:var(--teal);" data-fa="سرعت داخل کشور ({{.DomesticLabelFA}})" data-en="Domestic Speed ({{.DomesticLabelEN}})"></div>
+        <div class="metric-big mono" style="margin:6px 0;color:var(--teal);">
+          {{printf "%.2f" .Report.Speedtest.Domestic.DownloadMbps}} Mbps ↓{{if .Report.Speedtest.Domestic.UploadSupported}} · {{printf "%.2f" .Report.Speedtest.Domestic.UploadMbps}} Mbps ↑{{end}}
+        </div>
         <div class="muted mono">
           Provider: {{.Report.Speedtest.Domestic.Provider}} ({{.Report.Speedtest.Domestic.TargetIP}})<br>
+          {{if gt .Report.Speedtest.Domestic.SingleStreamMbps 0.0}}1-Conn: {{printf "%.2f" .Report.Speedtest.Domestic.SingleStreamMbps}} Mbps · {{.Report.Speedtest.Domestic.MultiStreamCount}}-Conn: {{printf "%.2f" .Report.Speedtest.Domestic.MultiStreamMbps}} Mbps<br>{{end}}
           TTFB: {{printf "%.0f" .Report.Speedtest.Domestic.TTFBMs}} ms · Bytes: {{.Report.Speedtest.Domestic.BytesDown}} · Latency: {{printf "%.1f" .Report.Speedtest.DomesticTier.MedianMs}} ms
         </div>
       </div>
@@ -682,6 +693,7 @@ th {
         </div>
         <div class="muted mono">
           Provider: {{.Report.Speedtest.International.Provider}} ({{.Report.Speedtest.International.TargetIP}})<br>
+          {{if gt .Report.Speedtest.International.SingleStreamMbps 0.0}}1-Conn: {{printf "%.2f" .Report.Speedtest.International.SingleStreamMbps}} Mbps · {{.Report.Speedtest.International.MultiStreamCount}}-Conn: {{printf "%.2f" .Report.Speedtest.International.MultiStreamMbps}} Mbps<br>{{end}}
           TTFB: {{printf "%.0f" .Report.Speedtest.International.TTFBMs}} ms · Latency Diff: {{.SignedLatencyDiff}} · Gap: {{printf "%.1f" .Report.Speedtest.BandwidthGapPct}}%
         </div>
       </div>
@@ -689,7 +701,7 @@ th {
     <div>
       {{.SpeedSVG}}
       <div class="legend">
-        <span><span class="dot" style="background:var(--teal);"></span><span data-fa="نمودار سرعت لحظه‌ای داخل کشور ({{.IRSamplesN}} نمونه)" data-en="Domestic IR Curve ({{.IRSamplesN}} samples)"></span></span>
+        <span><span class="dot" style="background:var(--teal);"></span><span data-fa="نمودار سرعت لحظه‌ای داخل کشور ({{.IRSamplesN}} نمونه)" data-en="Domestic Curve ({{.IRSamplesN}} samples)"></span></span>
         <span><span class="dot" style="background:var(--orange);"></span><span data-fa="نمودار سرعت لحظه‌ای بین‌الملل ({{.EXTSamplesN}} نمونه)" data-en="International Curve ({{.EXTSamplesN}} samples)"></span></span>
       </div>
     </div>
@@ -758,7 +770,7 @@ th {
 
     <div class="card" style="margin-bottom:0;">
       <div class="card-title">
-        <span data-fa="۴. تست کامل دانلود Fastly (قفل 5.5KB و ~41KB)" data-en="4. Fastly Mirror Full-GET Stall Matrix"></span>
+        <span data-fa="۴. تست کامل دانلود Fastly (۶ نود · 512KB)" data-en="4. Fastly Mirror Full-GET Stall Matrix (6 POPs · 512KB)"></span>
       </div>
       <div class="tbl-wrap">
         <table>

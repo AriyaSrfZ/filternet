@@ -19,7 +19,7 @@ const (
 	AppName = "FilterNet"
 	Brand   = "V7lthronyx"
 	Author  = "Aiden Azad"
-	Version = "2.1.0"
+	Version = "2.4.1"
 	RepoURL = "https://github.com/v7lthronyx1/filternet"
 )
 
@@ -34,6 +34,10 @@ type Options struct {
 	OutputJSONPath    string
 	WriteHTML         bool
 	Lang              string
+	Region            string
+	RegionConfigURL   string
+	RegionConfigJSON  []byte
+	CacheDir          string
 	InterfaceName     string
 	SourceIP          string
 	RedactIP          bool
@@ -47,19 +51,23 @@ type Options struct {
 }
 
 type Report struct {
-	App            string                  `json:"app"`
-	Brand          string                  `json:"brand"`
-	Author         string                  `json:"author"`
-	Version        string                  `json:"version"`
-	RepoURL        string                  `json:"repo_url"`
-	ReportID       string                  `json:"report_id"`
-	GeneratedAtUTC string                  `json:"generated_at_utc"`
-	OS             string                  `json:"os"`
-	Arch           string                  `json:"arch"`
-	Interface      string                  `json:"interface,omitempty"`
-	SourceIP       string                  `json:"source_ip"`
-	OperatorLabel  string                  `json:"operator_label,omitempty"`
-	Lang           string                  `json:"lang"`
+	App                string                  `json:"app"`
+	Brand              string                  `json:"brand"`
+	Author             string                  `json:"author"`
+	Version            string                  `json:"version"`
+	RepoURL            string                  `json:"repo_url"`
+	ReportID           string                  `json:"report_id"`
+	GeneratedAtUTC     string                  `json:"generated_at_utc"`
+	OS                 string                  `json:"os"`
+	Arch               string                  `json:"arch"`
+	Interface          string                  `json:"interface,omitempty"`
+	SourceIP           string                  `json:"source_ip"`
+	OperatorLabel      string                  `json:"operator_label,omitempty"`
+	Region             string                  `json:"region"`
+	RegionLabelEN      string                  `json:"region_label_en,omitempty"`
+	RegionLabelFA      string                  `json:"region_label_fa,omitempty"`
+	RegionConfigSource string                  `json:"region_config_source,omitempty"`
+	Lang               string                  `json:"lang"`
 	Redacted       bool                    `json:"redacted"`
 	HTMLPath       string                  `json:"html_path,omitempty"`
 	DNS            map[string]DNSResult    `json:"dns"`
@@ -117,31 +125,38 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 		}
 	}
 
+	emitProgress(opts, "region", 5, "Resolving regional probe and speedtest configuration")
+	rc, rcSrc := LoadRegionConfig(ctx, pn, opts)
+
 	rep := &Report{
-		App:            AppName,
-		Brand:          Brand,
-		Author:         Author,
-		Version:        Version,
-		RepoURL:        RepoURL,
-		ReportID:       fmt.Sprintf("FN-%d", now.Unix()),
-		GeneratedAtUTC: now.Format(time.RFC3339),
-		OS:             runtime.GOOS,
-		Arch:           runtime.GOARCH,
-		Interface:      pn.InterfaceName,
-		SourceIP:       srcDisplay,
-		OperatorLabel:  opts.OperatorLabel,
-		Lang:           lang,
-		Redacted:       opts.RedactIP,
+		App:                AppName,
+		Brand:              Brand,
+		Author:             Author,
+		Version:            Version,
+		RepoURL:            RepoURL,
+		ReportID:           fmt.Sprintf("FN-%d", now.Unix()),
+		GeneratedAtUTC:     now.Format(time.RFC3339),
+		OS:                 runtime.GOOS,
+		Arch:               runtime.GOARCH,
+		Interface:          pn.InterfaceName,
+		SourceIP:           srcDisplay,
+		OperatorLabel:      opts.OperatorLabel,
+		Region:             rc.Region,
+		RegionLabelEN:      rc.LabelEN,
+		RegionLabelFA:      rc.LabelFA,
+		RegionConfigSource: rcSrc,
+		Lang:               lang,
+		Redacted:           opts.RedactIP,
 	}
 
-	emitProgress(opts, "probes", 10, "Running DNS, QUIC/DoQ, DPI, Fastly and Cloud diagnostics")
+	emitProgress(opts, "probes", 12, "Running DNS, QUIC/DoQ, DPI, Fastly and Cloud diagnostics")
 
 	var wg sync.WaitGroup
 	wg.Add(5)
 
 	go func() {
 		defer wg.Done()
-		rep.DNS = RunDNSChecks(ctx, pn)
+		rep.DNS = RunDNSChecks(ctx, pn, rc.ExtraDNSProbes...)
 	}()
 
 	go func() {
@@ -151,7 +166,7 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 
 	go func() {
 		defer wg.Done()
-		dpiMap, httpBlk, cfHTTPS := RunDPIChecks(ctx, pn)
+		dpiMap, httpBlk, cfHTTPS := RunDPIChecksWithRegion(ctx, pn, rc)
 		rep.DPI = dpiMap
 		rep.HTTPBlock = httpBlk
 		rep.HTTPSStatus = cfHTTPS
@@ -170,10 +185,10 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 	}()
 
 	wg.Wait()
-	emitProgress(opts, "speedtest", 55, "Benchmarking Domestic IR vs International latency and throughput")
+	emitProgress(opts, "speedtest", 55, "Benchmarking Domestic vs International latency and throughput")
 
 	if !opts.SkipSpeedtest {
-		rep.Speedtest = RunSpeedtestComparison(ctx, pn, stDur, opts.RedactIP)
+		rep.Speedtest = RunSpeedtestComparisonWithRegion(ctx, pn, rc, stDur, opts.RedactIP)
 	}
 
 	emitProgress(opts, "analyze", 85, "Computing root-cause verdict and Hiddify circumvention stack")
@@ -272,12 +287,18 @@ func redactSensitiveReportFields(rep *Report, rawSourceIP string) {
 	}
 	rep.Protocols.PortQuiz443.Err = scrub(rep.Protocols.PortQuiz443.Err)
 	rep.Protocols.PortQuiz853.Err = scrub(rep.Protocols.PortQuiz853.Err)
+	rep.Protocols.PortQuiz2083.Err = scrub(rep.Protocols.PortQuiz2083.Err)
+	rep.Protocols.PortQuiz8443.Err = scrub(rep.Protocols.PortQuiz8443.Err)
 	rep.Protocols.PortQuiz51820.Err = scrub(rep.Protocols.PortQuiz51820.Err)
 	rep.Protocols.DoT1111.Err = scrub(rep.Protocols.DoT1111.Err)
 	rep.Protocols.DoTAdGuard.Err = scrub(rep.Protocols.DoTAdGuard.Err)
 	rep.Protocols.DoQAdGuard853.Err = scrub(rep.Protocols.DoQAdGuard853.Err)
 	rep.Protocols.QUICCF443.Err = scrub(rep.Protocols.QUICCF443.Err)
 	rep.Protocols.DoHIP1111.Err = scrub(rep.Protocols.DoHIP1111.Err)
+	rep.Protocols.DoHIP1111H2.Err = scrub(rep.Protocols.DoHIP1111H2.Err)
+	rep.Protocols.DoHIP8888.Err = scrub(rep.Protocols.DoHIP8888.Err)
+	rep.Protocols.DoHIP9999.Err = scrub(rep.Protocols.DoHIP9999.Err)
+	rep.Protocols.DoHIPAdGuard.Err = scrub(rep.Protocols.DoHIPAdGuard.Err)
 	rep.Protocols.DoHDomainCF.Err = scrub(rep.Protocols.DoHDomainCF.Err)
 	rep.Protocols.DoHDomainGoogle.Err = scrub(rep.Protocols.DoHDomainGoogle.Err)
 	rep.Protocols.NTPGoogle.Err = scrub(rep.Protocols.NTPGoogle.Err)
